@@ -9,18 +9,19 @@ punti.
 Questo file contiene solo lavoro **non ancora fatto**. Una volta completata una voce, va
 rimossa da qui (il dettaglio resta nel messaggio di commit e nel README del componente).
 
-## Mod e DLC — player, roves-api e roves-cli fatti, resto da fare
+## Mod e DLC — rilasciati (player v0.9.2, roves-api 0.11, roves-cli 0.6), resto da fare
 
 Fatto il 27-28 novembre 2026: scoperta, compatibilità, DLC ufficiali tramite registro
 (`roves-dlc.json` -> `game/roves-game.json`), versione più recente vince, stato, route e modulo
 `mods` nei tre player (`support/cef-windows-player/src/mods.rs`), roves-api (`mods`,
-`process.relaunch`) e roves-cli (`roves mod ...`, `bundle --dlc/--no-mods`). Da fare:
+`process.relaunch`), roves-cli (`roves mod create/init/dev/check/pack`, `bundle --dlc/--no-mods`,
+librerie condivise da entry chunk con il nome del pacchetto), roves-action (`mods`, `dlc`,
+`project-dir`) e Packmaster (schermata "Mods & DLC"). Pin del player a intervallo `v0.9.x`. Da fare:
 
 - [ ] **Mod kit:** `roves bundle` scrive per i modder i tipi dell'API passata a `loadAll`, le librerie condivise, nome e versione del gioco; `roves mod init --kit`. (Il resto di roves-cli è fatto: `mod init/dev/check/pack`, registro `roves-dlc.json`, `bundle --dlc/--no-mods/--project-dir`.)
 - [ ] **`roves mod dev` su macOS/Linux:** provato solo con test sintetici; verificare l'avvio del player e il riavvio su modifica con un pacchetto reale.
-- [ ] **roves-action, Packmaster:** opzioni `--mods`, `--dlc`; Packmaster con selettore "Game / Mods & DLC" e schermata per creare e impacchettare una mod.
-- [ ] **Release e pin:** pubblicare roves-api (versione nuova), release del player, aggiornare i pin; poi togliere "Coming soon" dalla pagina wiki `integrations/mods-dlc` e pubblicarla.
-- [ ] **Verifiche reali:** `core/relaunch` sui tre sistemi (macOS: avvio del binario interno al bundle), DLC grandi (tempo dello SHA-256 all'avvio: valutare una cache per dimensione e data nel profilo), mod con `main` caricata da un gioco Pixi'VN reale.
+- [ ] **Verifiche reali** (l'utente aggiungerà al template una vista mod/DLC; i test, anche di roves-action, genereranno un DLC e una mod di prova): `core/relaunch` sui tre sistemi (macOS: avvio del binario interno al bundle), DLC grandi (tempo dello SHA-256 all'avvio: valutare una cache per dimensione e data nel profilo), mod con `main` caricata da un gioco Pixi'VN reale.
+- [ ] **Packmaster "Mods & DLC" con la sidecar reale:** la schermata è provata solo con test unitari (sidecar 0.6 non ancora pubblicata quando è stata scritta); provarla con la release.
 - [ ] **Steam Workshop (rinviato):** iscrizione alle mod tramite UGC di steamworks-rs.
 
 ## Android: integrazione con Google Play — da implementare

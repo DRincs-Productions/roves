@@ -99,6 +99,9 @@ Upload it with `actions/upload-artifact`, not to the public release.
 | `content-layout` | `archive` (default) or `files`. |
 | `compression-level` | `0` (default, fastest in game) to `9` (smallest download). |
 | `max-archive-size` | Largest asset archive, e.g. `300MB`. |
+| `mods` | `'false'`: no third-party mods (official DLC still load). Empty: the game's `package.json` decides. |
+| `dlc` | Official DLC to ship in `dlc/`, one path per line (DLC project folders or recorded `.rovesmod` files). See the **roves-mods** skill. |
+| `project-dir` | The game's project folder with `package.json` (default: the nearest above `content-dir`). |
 | `artifact-name` | Name of the zip and of the folder inside it (default `roves-game`). |
 | `output` | Output folder (the package goes in its parent, named `artifact-name`). |
 | `android` | `'true'`: Android WebView APK instead of a desktop package (experimental). With `android-release: 'true'` it needs `android-keystore-base64`, `android-keystore-password`, `android-key-alias`, `android-key-password` (from secrets). `android-app-name`, `android-orientation`, `android-theme-color`, `bootstrap`. |

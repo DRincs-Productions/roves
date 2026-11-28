@@ -436,13 +436,21 @@ nothing published).
 
 The consumer checkouts can be sibling directories or submodules inside this repository
 (`roves-action/`, `roves-packmaster/`, `roves-wiki/`). Locate the actual checkout before
-reporting it missing. Their engine references do not update just because a tag is pushed:
+reporting it missing.
 
+Since 2026-11-28 (user decision) the desktop player pin is a **patch range** (`v0.9.x`): roves-cli
+resolves it to the newest published `v0.9.N` (GitHub release list, cached), so a **patch
+release needs no pin bump** anywhere. A new minor or major player (`v0.10.x`) still does, in:
+
+- **`roves-cli/src/shell-version.txt`** (then release the CLI).
 - **`roves-action`**: the `--shell-version` literal in `action.yml` (DESKTOP PLAYER PIN) and
   the README. Its CLI pin (`ROVES_CLI_VERSION`) moves with roves-cli releases.
-- **`roves-packmaster/src/lib/shell-version.txt`**: the single shared pin (frontend through
-  Vite's raw loader, Rust through `include_str!`). Update the README and check both paths.
-  Its roves-cli sidecar pin is `src/lib/roves-cli-version.txt`.
+- **`roves-packmaster/src/lib/shell-version.txt`**: the shared pin (frontend through Vite's raw
+  loader, Rust through `include_str!`). Update the README and check both paths. Its roves-cli
+  sidecar pin is `src/lib/roves-cli-version.txt`.
+
+The CLI pins (`ROVES_CLI_VERSION`, `roves-cli-version.txt`) stay exact: bump them whenever a
+roves-cli release changes what the consumers should ship.
 
 A change of the package layout (file names, `game/` location, icon files) is a code change
 in both consumers, not a pin bump. `roves-api`'s `COMPATIBLE_SHELL_VERSION` is bumped only

@@ -286,9 +286,13 @@ cached only after its zip directory reads back.
 
 ## Shell version pinning
 
-Each CLI release pins one engine release for the desktop player (`src/shell-version.txt`,
-shown in `roves --help`), so the same CLI version always produces the same package.
-`--shell-version vX.Y.Z` overrides it per run. Android/iOS always use the mobile pin `v0.7.15`.
+Each CLI release pins a patch range of engine releases for the desktop player
+(`src/shell-version.txt`, e.g. `v0.9.x`, shown in `roves --help`): a run uses the newest
+published `v0.9.N`, so player fixes arrive without a new CLI. The range is resolved from the
+GitHub release list (`GITHUB_TOKEN`/`GH_TOKEN` used when set, so CI is not rate limited; cached
+for an hour; offline, the newest cached player of the range). `--shell-version` takes an exact
+tag (`v0.9.2`, reproducible builds) or another range. Android/iOS always use the mobile pin
+`v0.7.15`.
 
 ## Standalone executable
 
