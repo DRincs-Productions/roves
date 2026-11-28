@@ -81,10 +81,27 @@ export default defineMod({ activate(api, info) { api.addLabel(myNewEnding); } })
 Mods are allowed by default. `roves bundle --no-mods`, or `"roves": { "mods": false }` in the
 game's `package.json`, turns them off. DLC still load.
 
+## Create a mod or DLC project
+
+```bash
+roves mod create                       # asks: mod or DLC, the game, name, id, description, author, libraries
+roves mod create --kind mod --game ../MyGame --id @me/new-ending --name "New ending" -y
+roves mod create --kind dlc --game . --id chapter-6 --name "Chapter 6" -y   # in the game's project
+```
+
+It makes a TypeScript project (tsup, Biome, Vitest, `cover.png` placeholder, `overrides/`,
+`AGENTS.md`; a release workflow for mods) with `npm start` (the game with the add-on loaded),
+`npm run dev` and `npm run pack`. For a mod the game is the unzipped package; for a DLC the
+game's source project (the shared libraries come from its built `dist/`, or are guessed from its
+dependencies). The libraries the game shares become `peerDependencies` at `^<game version>`
+and exact `devDependencies` (types, tests); the generated `tsup.config.ts` resolves each to
+`/__mods/_shared/<package>.js` and refuses imports of their sub-paths.
+
 ## Commands
 
 | Command | Use |
 | ------- | --- |
+| `roves mod create [dir] [--kind mod\|dlc] [--game <path>] [--id <name>] [--name ...] [--description ...] [--author ...] [--shared <list>] [--install] [--git] [-y]` | New TypeScript project (tsup, Biome, Vitest) for one game; asks for whatever is not given. Mod: `--game` is the unzipped package; DLC: the game's source project (created in `<game>/dlc-src/<id>`). The libraries the game shares become `peerDependencies`, and the generated `tsup.config.ts` points them at the game's copy. |
 | `roves mod init [dir] --game <unzipped package> \| --game-name <name> [--kind dlc]` | New `package.json`, `index.js`, `overrides/`; in an existing project only adds `roves`. Prints the libraries the game shares. |
 | `roves mod dev [dir] --game <unzipped package>` | Runs the game with the folder loaded unpacked (`--roves-dev-mod`). `overrides/` is read live; other changes restart the game (`--no-watch` to turn it off). |
 | `roves mod check [mod] --game <unzipped package> [--json]` | The player's checks: game name and range, shared libraries, `main`, and for a DLC whether that `.rovesmod` is the recorded build. Exit code 1 when incompatible. |
@@ -126,6 +143,10 @@ export default {
 
 - `output.manualChunks` is **not** enough: it keeps one copy inside the game, but the chunk exports
   only a few minified internal names (`export { a as n }`), not `Sprite` or `Assets`.
+- Smaller download: point the entry at a file that re-exports only what mods may use
+  (`input: { "pixi.js": "src/shared/pixi.ts" }`, `export { Sprite, Assets } from "pixi.js"`). A
+  full entry ships the whole library (pixi.js 8: ~860 KB / 250 KB gzip, against ~470 KB / 130 KB
+  tree-shaken); the code is minified either way, only the exported names are kept.
 - `roves bundle` looks, for every `dependencies` entry, for `<name>-<hash>.js` (or `<name>.js`).
   It records the found chunks in `game/roves-game.json` (`shared`: version, file, default
   export).

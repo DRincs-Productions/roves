@@ -72,7 +72,8 @@ versions it supports as an npm range, libraries) and an optional `cover` image. 
 and off. Libraries that must run once (such as `pixi.js`) are shared with mods when the game
 builds them as entry chunks named after the package. Only the game's official DLC load: roves-cli records each packed DLC in the game
 project and the package carries that list. roves-cli packs and checks add-ons
-(`roves mod init/dev/check/pack`, `roves bundle --dlc`/`--no-mods`); the player loads them from
+(`roves mod create` for a ready TypeScript project, `roves mod dev/check/pack`,
+`roves bundle --dlc`/`--no-mods`); the player loads them from
 v0.9.2. Details in
 the [wiki](https://github.com/DRincs-Productions/roves-wiki) and
 [support/cef-windows-player/README.md](support/cef-windows-player/README.md) ("Mods and DLC").

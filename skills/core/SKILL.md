@@ -178,7 +178,9 @@ export default {
 ```
 
 The game still loads one copy (its code imports from those chunks), and add-ons can use the very
-same instance. Do **not** use `output.manualChunks` for this: a manual chunk exports only a few
+same instance (for a smaller download the entry can be a file re-exporting only part of the
+library, e.g. `"pixi.js": "src/shared/pixi.ts"`). Do **not** use `output.manualChunks` for this:
+a manual chunk exports only a few
 minified internal names, not the library's API. `roves bundle` records the chunks it finds and
 warns about single-instance libraries that have none, or that were split with `manualChunks`.
 
