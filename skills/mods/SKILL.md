@@ -65,6 +65,9 @@ An add-on is a folder (or its `.rovesmod` ZIP) with an ordinary `package.json`:
 import { mods } from "@drincs/roves-api/mods";
 import { relaunch } from "@drincs/roves-api/process";
 
+// isAvailable(): this device handles add-ons (desktop player >= v0.9.2), false on web/mobile:
+// show the DLC & mods screen only then. isSupported(): third-party mods allowed (not --no-mods).
+if (await mods.isAvailable()) showModsMenuEntry();
 await mods.loadAll({ addLabel, addCharacter }); // expose only what modders may use
 const list = await mods.list(); // id, name, description, cover_url, version, enabled, active, compatible, problems...
 await mods.setEnabled(id, false);
