@@ -852,7 +852,7 @@ contain a `__roves` or `__mods` folder: those prefixes are never served from the
   captures the current surface without new damage). Release of a static page on a real GPU
   is a manual check (CI has no GPU).
 
-## Mods and DLC (`mods.rs`, implemented 2026-11-27, not yet run in CI)
+## Mods and DLC (`mods.rs`, implemented 2026-11-27, tested in the Windows workflow)
 
 `support/cef-windows-player/src/mods.rs`, mounted by `server.rs` next to `content.rs`, so the
 three players and `support/cef-host-api-tests` share it. User documentation: the wiki page
@@ -920,6 +920,14 @@ three players and `support/cef-host-api-tests` share it. User documentation: the
   turned off, the highest version winning, state and load order across two launches, a
   `.rovesmod` archive, and the
   routes over real HTTP (override, encoded path, own files, inactive cover, `..`, unknown id).
+- **Packaged test (Windows workflow, step "mods and DLC"):** `mods-fixture/test-mods.ps1`
+  makes an official test DLC and a test mod around visual-novel-template with `roves mod
+  create`, packs and checks them, packages the game with `roves bundle --shell-zip` (this
+  player, shell-only) `--dlc` and `--no-mods`, and checks the player log: both add-ons loaded
+  and run (the DLC's `overrides/index.html` adds its module, which calls `mods.loadAll()`; each
+  shows a badge and logs a `ROVES-CI` line), a repacked copy of the DLC left out, only the DLC
+  with `--no-mods`. The package with both add-ons is the `...-mods-windows-x64` artifact. The
+  script also runs locally (Windows PowerShell 5.1 or 7) with a released player zip.
 
 ## Steam (`steam` feature, off by default; implemented 2026-11-25, not yet run in CI)
 

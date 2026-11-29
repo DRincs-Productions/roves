@@ -1070,7 +1070,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DRincs-Productions/visual-novel-template
-          ref: 92e5115ac52de37202b2ebd657053da8322450e3
+          ref: 30b1a154623bd95337a082226c6c934436536391
           path: visual-novel-template
           persist-credentials: false
       - name: setup node (template build)
@@ -1087,7 +1087,7 @@ jobs:
         shell: bash
         working-directory: visual-novel-template
         run: |
-          pin=92e5115ac52de37202b2ebd657053da8322450e3
+          pin=30b1a154623bd95337a082226c6c934436536391
           head="$(git rev-parse HEAD)"
           test "$head" = "$pin" || { echo "::error::template HEAD $head is not the pin $pin"; exit 1; }
           npm ci --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/vnt-npm-ci.log"
@@ -1314,8 +1314,8 @@ jobs:
 
           Game (folder game\, unmodified production build)
             repository   https://github.com/DRincs-Productions/visual-novel-template
-            commit       92e5115ac52de37202b2ebd657053da8322450e3
-            source       https://github.com/DRincs-Productions/visual-novel-template/tree/92e5115ac52de37202b2ebd657053da8322450e3
+            commit       30b1a154623bd95337a082226c6c934436536391
+            source       https://github.com/DRincs-Productions/visual-novel-template/tree/30b1a154623bd95337a082226c6c934436536391
             license      GPL-3.0 (package.json "license"; no LICENSE file at this commit)
             build        npm ci && npm run build (dist/ copied byte for byte)
             $($buildInfo -join "`n  ")
@@ -1741,6 +1741,46 @@ jobs:
       # any CORS header. On WARP the player uses CEF's software output, so every launch must
       # exit 0 without any FAIL, WARP launches must report `evidence=software`, and launch 3
       # must release its startup screen (auto-close counts from the release).
+      # Mods and DLC (README "Mods and DLC"): roves-cli makes an official test DLC and a test mod
+      # around the template (support/cef-windows-player/mods-fixture/test-mods.ps1), `roves
+      # bundle --shell-zip` packages them with THIS player (made shell-only, as released), and
+      # the packaged player must load and run both (the DLC calls mods.loadAll() from its
+      # overrides/index.html, both show a badge and log ROVES-CI lines), leave out a repacked
+      # copy of the DLC (not recognized), and keep only the DLC with --no-mods. The package
+      # with both add-ons is uploaded, to see the badges and the template's DLC & Mods page.
+      - name: mods and DLC (roves mod create/pack/check, bundle --dlc and --no-mods, WARP)
+        id: mods
+        if: (success() || failure()) && steps.package.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'roves-cli/dist/cli.mjs')) {
+            git submodule update --init --depth 1 roves-cli
+            Push-Location roves-cli
+            npm ci --no-audit --no-fund; $code = $LASTEXITCODE
+            if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
+            Pop-Location
+            if ($code -ne 0) { Write-Output '::error::roves-cli build failed'; exit 1 }
+          }
+          $shell = Join-Path $env:RUNNER_TEMP 'cef-mods-shell'
+          $zip = "$shell.zip"
+          if (Test-Path -LiteralPath $shell) { Write-Output "::error::$shell already exists"; exit 1 }
+          Copy-Item -LiteralPath '${{ steps.package.outputs.dir }}' -Destination $shell -Recurse
+          python -I .github/release/shell_only_windows.py $shell
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::shell_only_windows.py failed'; exit 1 }
+          Compress-Archive -Path (Join-Path $shell '*') -DestinationPath $zip
+          & ./support/cef-windows-player/mods-fixture/test-mods.ps1 -ShellZip $zip `
+            -Game visual-novel-template -RovesCli roves-cli -Out (Join-Path $env:RUNNER_TEMP 'cef-mods')
+          exit $LASTEXITCODE
+      - name: upload the mods and DLC package
+        if: (success() || failure()) && steps.mods.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-novel-template-roves-cef-mods-windows-x64
+          path: |
+            ${{ runner.temp }}/cef-mods/bundle/vnt-mods
+            ${{ runner.temp }}/cef-mods/player-*.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: host API in the packaged player (saves across restarts, exit, refusals, WARP)
         if: (success() || failure()) && steps.package.outcome == 'success'
         shell: pwsh

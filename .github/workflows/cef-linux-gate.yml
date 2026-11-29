@@ -276,7 +276,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DRincs-Productions/visual-novel-template
-          ref: 92e5115ac52de37202b2ebd657053da8322450e3
+          ref: 30b1a154623bd95337a082226c6c934436536391
           path: visual-novel-template
           persist-credentials: false
       - name: setup node (template build)
@@ -290,7 +290,7 @@ jobs:
         shell: bash
         working-directory: visual-novel-template
         run: |
-          pin=92e5115ac52de37202b2ebd657053da8322450e3
+          pin=30b1a154623bd95337a082226c6c934436536391
           head="$(git rev-parse HEAD)"
           test "$head" = "$pin" || { echo "::error::template HEAD $head is not the pin $pin"; exit 1; }
           npm ci --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/vnt-npm-ci.log"
