@@ -920,7 +920,7 @@ three players and `support/cef-host-api-tests` share it. User documentation: the
   turned off, the highest version winning, state and load order across two launches, a
   `.rovesmod` archive, and the
   routes over real HTTP (override, encoded path, own files, inactive cover, `..`, unknown id).
-- **Packaged test (Windows workflow, step "mods and DLC"):** `mods-fixture/test-mods.ps1`
+- **Packaged test (Windows workflow, job `mods`, from the playable package of job `windows`):** `mods-fixture/test-mods.ps1`
   makes an official test DLC and a test mod around visual-novel-template with `roves mod
   create`, packs and checks them, packages the game with `roves bundle --shell-zip` (this
   player, shell-only) `--dlc` and `--no-mods`, and checks the player log: both add-ons loaded

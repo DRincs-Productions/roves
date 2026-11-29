@@ -1741,46 +1741,6 @@ jobs:
       # any CORS header. On WARP the player uses CEF's software output, so every launch must
       # exit 0 without any FAIL, WARP launches must report `evidence=software`, and launch 3
       # must release its startup screen (auto-close counts from the release).
-      # Mods and DLC (README "Mods and DLC"): roves-cli makes an official test DLC and a test mod
-      # around the template (support/cef-windows-player/mods-fixture/test-mods.ps1), `roves
-      # bundle --shell-zip` packages them with THIS player (made shell-only, as released), and
-      # the packaged player must load and run both (the DLC calls mods.loadAll() from its
-      # overrides/index.html, both show a badge and log ROVES-CI lines), leave out a repacked
-      # copy of the DLC (not recognized), and keep only the DLC with --no-mods. The package
-      # with both add-ons is uploaded, to see the badges and the template's DLC & Mods page.
-      - name: mods and DLC (roves mod create/pack/check, bundle --dlc and --no-mods, WARP)
-        id: mods
-        if: (success() || failure()) && steps.package.outcome == 'success'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path -LiteralPath 'roves-cli/dist/cli.mjs')) {
-            git submodule update --init --depth 1 roves-cli
-            Push-Location roves-cli
-            npm ci --no-audit --no-fund; $code = $LASTEXITCODE
-            if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
-            Pop-Location
-            if ($code -ne 0) { Write-Output '::error::roves-cli build failed'; exit 1 }
-          }
-          $shell = Join-Path $env:RUNNER_TEMP 'cef-mods-shell'
-          $zip = "$shell.zip"
-          if (Test-Path -LiteralPath $shell) { Write-Output "::error::$shell already exists"; exit 1 }
-          Copy-Item -LiteralPath '${{ steps.package.outputs.dir }}' -Destination $shell -Recurse
-          python -I .github/release/shell_only_windows.py $shell
-          if ($LASTEXITCODE -ne 0) { Write-Output '::error::shell_only_windows.py failed'; exit 1 }
-          Compress-Archive -Path (Join-Path $shell '*') -DestinationPath $zip
-          & ./support/cef-windows-player/mods-fixture/test-mods.ps1 -ShellZip $zip `
-            -Game visual-novel-template -RovesCli roves-cli -Out (Join-Path $env:RUNNER_TEMP 'cef-mods')
-          exit $LASTEXITCODE
-      - name: upload the mods and DLC package
-        if: (success() || failure()) && steps.mods.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: visual-novel-template-roves-cef-mods-windows-x64
-          path: |
-            ${{ runner.temp }}/cef-mods/bundle/vnt-mods
-            ${{ runner.temp }}/cef-mods/player-*.log
-          if-no-files-found: warn
-          retention-days: 14
       - name: host API in the packaged player (saves across restarts, exit, refusals, WARP)
         if: (success() || failure()) && steps.package.outcome == 'success'
         shell: pwsh
@@ -2310,3 +2270,80 @@ jobs:
           path: ${{ runner.temp }}/cef-win-bundle
           retention-days: 7
           if-no-files-found: warn
+
+  # Mods and DLC on the packaged player (README "Mods and DLC"), in its own job: the windows job
+  # already shows the 50 annotations a job can carry, and this one starts from the playable
+  # package it uploaded (its game\ is the template's dist, byte for byte). roves-cli makes an
+  # official test DLC and a test mod (support/cef-windows-player/mods-fixture/test-mods.ps1),
+  # `roves bundle --shell-zip` packages them with this player made shell-only (as released),
+  # and the player must load and run both (the DLC's overrides/index.html adds its module,
+  # which calls mods.loadAll(); both show a badge and log ROVES-CI lines), leave out a repacked
+  # copy of the DLC, and keep only the DLC with --no-mods. The package with both add-ons is
+  # uploaded, to see the badges and the template's DLC & Mods page.
+  mods:
+    needs: windows
+    if: (success() || failure()) && needs.windows.result != 'cancelled'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: checkout visual-novel-template package.json (pinned, same commit as the package)
+        uses: actions/checkout@v4
+        with:
+          repository: DRincs-Productions/visual-novel-template
+          ref: 30b1a154623bd95337a082226c6c934436536391
+          path: visual-novel-template
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: download the playable package
+        uses: actions/download-artifact@v4
+        with:
+          name: visual-novel-template-roves-cef-windows-x64
+          path: ${{ runner.temp }}/vn-package
+      - name: build roves-cli
+        shell: pwsh
+        run: |
+          git submodule update --init --depth 1 roves-cli
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::roves-cli submodule checkout failed'; exit 1 }
+          Push-Location roves-cli
+          npm ci --no-audit --no-fund; $code = $LASTEXITCODE
+          if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
+          Pop-Location
+          if ($code -ne 0) { Write-Output '::error::roves-cli build failed'; exit 1 }
+      - name: mods and DLC (roves mod create/pack/check, bundle --dlc and --no-mods, WARP)
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'vn-package\visual-novel-template-roves-cef'
+          if (-not (Test-Path -LiteralPath (Join-Path $package 'play.exe'))) { Write-Output "::error::no play.exe in $package"; exit 1 }
+          # The game project as roves-cli sees it: the template's package.json and its dist.
+          $project = Join-Path $env:RUNNER_TEMP 'vn-project'
+          New-Item -ItemType Directory -Force $project | Out-Null
+          Copy-Item -LiteralPath 'visual-novel-template/package.json' -Destination $project
+          Copy-Item -LiteralPath (Join-Path $package 'game') -Destination (Join-Path $project 'dist') -Recurse
+          $shell = Join-Path $env:RUNNER_TEMP 'cef-mods-shell'
+          Copy-Item -LiteralPath $package -Destination $shell -Recurse
+          python -I .github/release/shell_only_windows.py $shell
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::shell_only_windows.py failed'; exit 1 }
+          Compress-Archive -Path (Join-Path $shell '*') -DestinationPath "$shell.zip"
+          & ./support/cef-windows-player/mods-fixture/test-mods.ps1 -ShellZip "$shell.zip" `
+            -Game $project -RovesCli roves-cli -Out (Join-Path $env:RUNNER_TEMP 'cef-mods')
+          exit $LASTEXITCODE
+      - name: upload the mods and DLC package
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-novel-template-roves-cef-mods-windows-x64
+          path: |
+            ${{ runner.temp }}/cef-mods/bundle/vnt-mods
+            ${{ runner.temp }}/cef-mods/player-*.log
+          if-no-files-found: warn
+          retention-days: 14
