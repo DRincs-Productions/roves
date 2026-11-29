@@ -136,6 +136,8 @@ jobs:
           cp resources/licenses/CEF-LICENSE.txt "$lic/CEF-LICENSE.txt"
           cp LICENSE "$lic/Roves-LICENSE.txt"
           cp resources/fonts/MetalMania-OFL.txt "$lic/MetalMania-OFL.txt"
+          # README.txt and rust-dependencies.txt (the Steam variant gets its own, below).
+          python3 .github/release/write_licenses.py --crate support/cef-macos-gate --target aarch64-apple-darwin --out "$lic" --platform "macOS arm64"
           echo "GATE_RESOURCES=$res" >> "$GITHUB_ENV"
           "$CARGO_TARGET_DIR/release/bundle" "$RUNNER_TEMP/gate-app" --resources "$res"
           app="$RUNNER_TEMP/gate-app/roves-cef-macos-gate.app"
@@ -160,7 +162,7 @@ jobs:
             test -x "$app/Contents/Frameworks/$name.app/Contents/MacOS/$name" \
               || { echo "::error::missing helper $name"; exit 1; }
           done
-          for f in Roves-LICENSE.txt MetalMania-OFL.txt CEF-LICENSE.txt CEF-CREDITS.html; do
+          for f in Roves-LICENSE.txt MetalMania-OFL.txt CEF-LICENSE.txt CEF-CREDITS.html rust-dependencies.txt README.txt; do
             test -s "$app/Contents/Resources/licenses/$f" || { echo "::error::missing Contents/Resources/licenses/$f"; exit 1; }
           done
           file "$app/Contents/MacOS/roves-cef-macos-gate"
@@ -216,7 +218,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DRincs-Productions/visual-novel-template
-          ref: 30b1a154623bd95337a082226c6c934436536391
+          ref: e04f6341de86ada9da39a9f805100b5ea65717b9
           path: visual-novel-template
           persist-credentials: false
       - name: setup node (template build)
@@ -230,7 +232,7 @@ jobs:
         shell: bash
         working-directory: visual-novel-template
         run: |
-          pin=30b1a154623bd95337a082226c6c934436536391
+          pin=e04f6341de86ada9da39a9f805100b5ea65717b9
           head="$(git rev-parse HEAD)"
           test "$head" = "$pin" || { echo "::error::template HEAD $head is not the pin $pin"; exit 1; }
           npm ci --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/vnt-npm-ci.log"
@@ -579,7 +581,11 @@ jobs:
           (cd support/cef-macos-gate && cargo build --locked --release --bins --features steam) 2>&1 \
             | tee "$RUNNER_TEMP/gate-steam-build.log"
           test "${PIPESTATUS[0]}" = 0
-          "$CARGO_TARGET_DIR/release/bundle" "$RUNNER_TEMP/gate-app-steam" --resources "$GATE_RESOURCES" \
+          # The standard resources, with the licenses of the Steam build.
+          res="$RUNNER_TEMP/gate-resources-steam"
+          cp -R "$GATE_RESOURCES" "$res"
+          python3 .github/release/write_licenses.py --crate support/cef-macos-gate --target aarch64-apple-darwin --out "$res/mac/licenses" --platform "macOS arm64" --steam
+          "$CARGO_TARGET_DIR/release/bundle" "$RUNNER_TEMP/gate-app-steam" --resources "$res" \
             2>&1 | tee -a "$RUNNER_TEMP/gate-steam-build.log"
           test "${PIPESTATUS[0]}" = 0
           app="$RUNNER_TEMP/gate-app-steam/roves-cef-macos-gate.app"

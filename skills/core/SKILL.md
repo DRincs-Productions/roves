@@ -57,9 +57,9 @@ Unix modes, the setuid `chrome-sandbox` and macOS framework symlinks survive.
 | Option                      | Meaning                                                                                                                                                                                     |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-c, --content-dir <dir>`   | Built web game, `index.html` at its root. Required. Packed into the player's `game/` folder (see `--content-layout`).                                                                       |
-| `--content-layout <layout>` | `archive` (default with player v0.9.1+): `game/` holds `roves-content.json`, `code.pack` (all JS/CSS/HTML/JSON/WASM) and `data-<folder>[-N].pack` (assets by top-level folder). `files`: loose copy. With an older `--shell-version` the default falls back to `files` with a warning; an explicit `archive` fails. |
+| `--content-layout <layout>` | `archive` (default with player v0.9.1+): `game/` holds `roves-content.json`, `code.pack` (all JS/CSS/HTML/JSON/WASM) and `<folder>[-<subfolder>][-N].pack` (assets by their first two folder levels, e.g. `assets-images.pack`; `root.pack` for root files). `files`: loose copy. With an older `--shell-version` the default falls back to `files` with a warning; an explicit `archive` fails. |
 | `--compression-level <0-9>` | Archive compression: `0` (default, stored: fastest in game), `1`-`9` smaller download, slower first access. Media (images, audio, video, fonts) are always stored.                          |
-| `--max-archive-size <size>` | Largest asset archive, e.g. `300MB` (default), `1GiB`, `500000000`; bigger folders are split (`data-<folder>-2.pack`, ...). At least `1MB`.                                                |
+| `--max-archive-size <size>` | Largest asset archive, e.g. `300MB` (default), `1GiB`, `500000000`; bigger folders are split (`assets-images-2.pack`, ...). At least `1MB`.                                                |
 | `-p, --platform <platform>` | `windows`, `macos`, `linux`; repeat it or use a comma list (`-p windows,linux`). Default: the host platform.                                                                                |
 | `--icon-png <file>`         | Square PNG project icon, 16-2048 px, at most 8 MiB: window icon, macOS app icon, source of `play.exe`'s icon. Default: `<content-dir>/icon.png`.                                            |
 | `--icon-ico <file>`         | Project `.ico` for `play.exe` (Windows). Default: generated from the PNG, else `<content-dir>/icon.ico` or `favicon.ico`. On macOS/Linux only used as the window icon when there is no PNG. |
@@ -105,10 +105,12 @@ and on Windows symlinks of macOS/Linux packages may not be creatable there (a wa
    must be present exactly for `--steam`; `--enable-mcp` needs a complete `mcp/` folder.
 3. Adds the game as `game/`: packed into archives once for every platform (default) or as loose
    files. Release assets from v0.9.0 are the player shell only; an older base that still has a
-   `game/` (and sample icon/provenance) has them dropped.
+   `game/` (and sample icon/provenance) has them dropped. Every package keeps its `licenses/`
+   folder (macOS: `Contents/Resources/licenses/`), which must ship with the game.
 4. Applies the project icon; on Windows patches `play.exe`'s icon resource (pure JS).
 5. Drops `mcp/` unless `--enable-mcp`; writes `steam_appid.txt` with `--steam-app-id`.
-6. Windows: rewrites `PROVENANCE.txt` (a "Game replaced" note) and regenerates `SHA256SUMS.txt`.
+6. Windows: regenerates `SHA256SUMS.txt` (and, with a player up to v0.9.2, adds a "Game
+   replaced" note to its `PROVENANCE.txt`).
 
 ### Project icon precedence
 

@@ -4,7 +4,8 @@
   --no-mods, then the packaged player (log checks).
 
 .DESCRIPTION
-  Works on a copy of the game project (package.json + dist/), never in the project itself.
+  Works on a copy of the game project (package.json, package-lock.json, dist/), never in the
+  project itself.
   1. creates the official test DLC (roves mod create --kind dlc) with dlc.ts and an
      overrides/index.html that loads it on the game page;
   2. roves bundle --dlc with the given player zip (package A);
@@ -21,7 +22,7 @@
 #>
 param(
   [Parameter(Mandatory)] [string] $ShellZip,
-  # The game project, built: package.json and dist/ (with index.html).
+  # The game project, built: package.json, package-lock.json and dist/ (with index.html).
   [Parameter(Mandatory)] [string] $Game,
   # The roves-cli checkout, built (dist/cli.mjs).
   [Parameter(Mandatory)] [string] $RovesCli,
@@ -79,13 +80,15 @@ function Roves {
 # --- the game project copy -------------------------------------------------------------
 $project = Join-Path $Out 'game'
 New-Item -ItemType Directory -Force $project | Out-Null
-Copy-Item -LiteralPath (Join-Path $Game 'package.json') -Destination $project
+Copy-Item -LiteralPath (Join-Path $Game 'package.json'), (Join-Path $Game 'package-lock.json') -Destination $project
 Copy-Item -LiteralPath (Join-Path $Game 'dist') -Destination (Join-Path $project 'dist') -Recurse
 $dist = Join-Path $project 'dist'
 
-function New-Addon([string] $kind, [string] $gameArg, [string] $id, [string] $name, [string] $dir, [string] $source) {
+# $shared: the game's libraries the add-on imports (',' for none; Windows PowerShell 5.1 drops
+# an empty argument).
+function New-Addon([string] $kind, [string] $gameArg, [string] $id, [string] $name, [string] $dir, [string] $source, [string] $shared) {
   Roves mod create $dir --kind $kind --game $gameArg --id $id --name $name `
-    --description "Roves CI test $kind" --author 'Roves CI' --shared ',' --install --yes | Out-Null
+    --description "Roves CI test $kind" --author 'Roves CI' --shared $shared --install --yes | Out-Null
   $src = Join-Path $dir 'src'
   Copy-Item -LiteralPath (Join-Path $fixture 'badge.ts') -Destination $src
   Copy-Item -LiteralPath (Join-Path $fixture $source) -Destination (Join-Path $src 'index.ts') -Force
@@ -97,7 +100,7 @@ function New-Addon([string] $kind, [string] $gameArg, [string] $id, [string] $na
 # --- 1. the official DLC -----------------------------------------------------------------
 $dlcId = '@roves-ci/test-dlc'
 $dlcDir = Join-Path $project 'dlc-src/test-dlc'
-New-Addon dlc $project $dlcId 'Roves CI test DLC' $dlcDir 'dlc.ts'
+New-Addon dlc $project $dlcId 'Roves CI test DLC' $dlcDir 'dlc.ts' ','
 # The DLC replaces the game page with the same page plus its own module.
 $page = Get-Content -Raw -LiteralPath (Join-Path $dist 'index.html')
 $tag = "<script type=`"module`" src=`"/__mods/$dlcId/dist/index.js`"></script>"
@@ -118,12 +121,17 @@ function New-Bundle([string] $outDir, [string[]] $extra) {
 $packageA = New-Bundle (Join-Path $Out 'bundle') @()
 $recorded = Get-Content -Raw -LiteralPath (Join-Path $packageA 'game/roves-game.json') | ConvertFrom-Json
 if (-not $recorded.dlc.$dlcId) { Fail "game/roves-game.json does not record $dlcId" }
+foreach ($lib in 'pixi.js', '@drincs/pixi-vn') {
+  if (-not $recorded.shared.$lib) { throw "game/roves-game.json does not share $lib (the game must build it as an entry chunk)" }
+}
+Write-Output "::notice::mods: the game shares $(($recorded.shared.PSObject.Properties | ForEach-Object { "$($_.Name)@$($_.Value.version)" }) -join ', ')"
 Write-Output "::notice::mods: package A $packageA, dlc/: $((Get-ChildItem (Join-Path $packageA 'dlc')).Name -join ', ')"
 
 # --- 3. the mod, against package A -------------------------------------------------------
 $modId = '@roves-ci/test-mod'
 $modDir = Join-Path $Out 'test-mod'
-New-Addon mod $packageA $modId 'Roves CI test mod' $modDir 'mod.ts'
+# The mod draws on the game canvas with the game's own pixi.js and @drincs/pixi-vn.
+New-Addon mod $packageA $modId 'Roves CI test mod' $modDir 'mod.ts' 'pixi.js,@drincs/pixi-vn'
 $packed = (Roves mod pack $modDir -o (Join-Path $Out 'addons') --json) -join "`n" | ConvertFrom-Json
 Write-Output "::notice::mods: packed $($packed.path) ($($packed.files) files)"
 $check = (Invoke-Native 'roves mod check' { node $cli mod check $packed.path --game $packageA --json }) -join "`n" | ConvertFrom-Json
@@ -182,7 +190,8 @@ $dlcRun = [regex]::Escape("ROVES-CI activated $dlcId kind=dlc")
 $modRun = [regex]::Escape("ROVES-CI activated $modId kind=mod")
 Test-Run 'a-dlc-and-mod' $packageA `
   @("mods game=\S+ mods_allowed=true found=2 active=2 \[$d $m\]$", $dlcRun, $modRun,
-    [regex]::Escape("ROVES-CI loadAll $dlcId=ok $modId=ok"), 'exit code=0$') `
+    [regex]::Escape("ROVES-CI loadAll $dlcId=ok $modId=ok"), 'ROVES-CI pixi drew star same-pixi=true ',
+    'exit code=0$') `
   @('ROVES-CI .*=failed', ' FAIL ')
 Test-Run 'b-unofficial-dlc' $packageB `
   @("mods game=\S+ mods_allowed=true found=1 active=1 \[$m\] notes: skipped .*differs from the official one", 'exit code=0$') `
@@ -195,4 +204,4 @@ Test-Run 'c-no-mods' $packageC `
 Start-Sleep -Seconds 2
 if (Get-Process play -ErrorAction SilentlyContinue) { Fail 'play.exe processes left running' }
 if ($script:failed) { exit 1 }
-Write-Output '::notice::mods: official DLC loaded and run, mod enabled and run, unofficial DLC refused, --no-mods keeps the DLC only'
+Write-Output '::notice::mods: official DLC loaded and run, mod enabled and run (drawing with the shared pixi.js), unofficial DLC refused, --no-mods keeps the DLC only'

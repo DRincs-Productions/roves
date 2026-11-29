@@ -3,9 +3,11 @@
 //! `server.rs`.
 //!
 //! Layout: `game/roves-content.json` (`{"format": 1, "code": "code.pack", "assets":
-//! ["data-root.pack", ...]}`) next to the archives it names. `code.pack` holds the entry
-//! document `index.html` and the other code files (JS chunks, CSS, HTML, JSON, WASM); every
-//! `data-*.pack` holds the assets of one top-level folder, split at the packer's size limit.
+//! ["root.pack", "assets-images.pack", ...]}`) next to the archives it names. `code.pack` holds
+//! the entry document `index.html` and the other code files (JS chunks, CSS, HTML, JSON, WASM);
+//! every other archive holds the assets of one folder (its first two levels, `root.pack` for the
+//! files at the root), split at the packer's size limit. The player only follows the manifest:
+//! the names are roves-cli's.
 //! Entries are stored (the default) or raw deflate (compression level 1-9).
 //!
 //! Reading follows Chromium's resource packs (f2700724f59f `ui/base/resource/data_pack.cc`:
@@ -564,7 +566,7 @@ pub(crate) mod tests {
     use zip::write::SimpleFileOptions;
 
     /// Writes `files` as packed content into `dir`: `code` paths into code.pack, the rest into
-    /// data-<top folder>.pack, at `level` (0 = stored).
+    /// <top folder>.pack (root.pack for root files), at `level` (0 = stored).
     pub(crate) fn pack(dir: &Path, files: &[(String, Vec<u8>)], code: &[&str], level: i64) {
         let options = if level == 0 {
             SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
@@ -579,8 +581,8 @@ pub(crate) mod tests {
                 "code.pack".to_owned()
             } else {
                 match file.0.split_once('/') {
-                    Some((top, _)) => format!("data-{top}.pack"),
-                    None => "data-root.pack".to_owned(),
+                    Some((top, _)) => format!("{top}.pack"),
+                    None => "root.pack".to_owned(),
                 }
             };
             match groups.iter_mut().find(|(g, _)| *g == group) {
@@ -635,7 +637,7 @@ pub(crate) mod tests {
             pack(dir.path(), &files, &["index.html", "main.js"], level);
             assert!(is_game_dir(dir.path()));
             let content = Content::open(dir.path()).unwrap().unwrap();
-            // code.pack, data-assets.pack, data-root.pack
+            // code.pack, assets.pack, root.pack
             assert!(
                 content.summary.contains("archives=3"),
                 "{}",
@@ -697,7 +699,7 @@ pub(crate) mod tests {
             ),
         ];
         pack(dir.path(), &files, &["index.html"], 6);
-        let path = dir.path().join("data-data.pack");
+        let path = dir.path().join("data.pack");
         let mut bytes = std::fs::read(&path).unwrap();
         let middle = bytes.len() / 2;
         bytes[middle] ^= 0xff;

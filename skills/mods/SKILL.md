@@ -150,7 +150,10 @@ export default {
   (`input: { "pixi.js": "src/shared/pixi.ts" }`, `export { Sprite, Assets } from "pixi.js"`). A
   full entry ships the whole library (pixi.js 8: ~860 KB / 250 KB gzip, against ~470 KB / 130 KB
   tree-shaken); the code is minified either way, only the exported names are kept.
-- `roves bundle` looks, for every `dependencies` entry, for `<name>-<hash>.js` (or `<name>.js`).
+- `roves bundle` looks, for every `dependencies` entry, for `<name>-<hash>.js` (or `<name>.js`):
+  list each shared library there, even one that only comes through another package (`pixi.js`,
+  `tone`, `motion` with `@drincs/pixi-vn`). The version comes from `node_modules`, or from
+  `package-lock.json` when the `dist/` was built in another job.
   It records the found chunks in `game/roves-game.json` (`shared`: version, file, default
   export).
 - `roves bundle` warns when a single-instance library has no chunk, or only a `manualChunks` one.

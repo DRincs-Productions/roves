@@ -411,8 +411,10 @@ content arrived, not ordering or tearing.
 1.99.1 check and Ninja (`cef-dll-sys` uses CMake's Ninja generator); cargo/CEF cache;
 dependency graph check; `cargo build --locked --release --bins`; `target/release/bundle`
 and a structure check (main executable, framework, `libcef_sandbox.dylib`, five helpers,
-`Contents/Resources/licenses/` with the Roves, Metal Mania, CEF licenses and the CEF
-distribution's `CREDITS.html`, copied through `--resources`);
+`Contents/Resources/licenses/` with the Roves, Metal Mania, CEF licenses, the CEF
+distribution's `CREDITS.html`, `rust-dependencies.txt` and `README.txt` (written by
+`.github/release/write_licenses.py`; the Steam variant gets its own, with `--features steam`),
+copied through `--resources`);
 one sandboxed run with a 150 s hard stop. The run step fails on any `gate: FAIL`, a missing
 `mode=fixture`, `cef initialized sandbox=Sandboxed`, Metal adapter, `mode=AcceleratedPaint`,
 `PASS sandbox`, `browser closed`, `cef shutdown complete` or `shutdown complete exit=<code>`

@@ -6,9 +6,9 @@ name: 'Release'
 # the GSE emulator on Windows/Linux and Steam-missing on macOS, MCP smokes on all three), then
 # publishes their packages as release assets. The player workflows package and test the
 # visual-novel-template sample game; the release zips are the SHELL ONLY (user decision
-# 2026-11-26): game/ (Contents/Resources/game on macOS), the sample game's window icon and its
-# provenance files are stripped, and Roves Packmaster, roves-action and roves-cli add the
-# developer's own game:
+# 2026-11-26): game/ (Contents/Resources/game on macOS) and the sample game's window icon are
+# stripped, and Roves Packmaster, roves-action and roves-cli add the developer's own game. Every
+# package carries its licenses folder (licenses/, Contents/Resources/licenses/ on macOS):
 #   roves_shell_windows{,_steam,_mcp}.zip  Windows x64 (play.exe at the zip root)
 #   roves_shell_macos{,_steam,_mcp}.zip    macOS arm64 (.app at the zip root, ditto zip)
 #   roves_shell_linux{,_steam,_mcp}.zip    Linux x64 (Info-ZIP, unix modes and symlinks kept)
@@ -167,10 +167,23 @@ jobs:
                       fail(asset, f'lacks {name}')
 
           # Build-only files of the CEF distribution, and the license files every package
-          # ships (Windows in provenance/licenses/, Linux in licenses/, macOS in
-          # Contents/Resources/licenses/).
+          # ships (Windows and Linux in licenses/, macOS in Contents/Resources/licenses/;
+          # README.txt and rust-dependencies.txt by .github/release/write_licenses.py).
           BUILD_ONLY = ['CMakeLists.txt', 'archive.json', 'libcef.lib']
-          LICENSES = ['Roves-LICENSE.txt', 'MetalMania-OFL.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html']
+          LICENSES = ['Roves-LICENSE.txt', 'MetalMania-OFL.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html',
+                      'rust-dependencies.txt', 'README.txt']
+
+          def check_readme(asset, z, files, readme, kind):
+              def text(name):
+                  return z.read(name).decode('utf-8-sig') if name in files else ''
+              tag = os.environ.get('GITHUB_REF_NAME', '')
+              if tag.startswith('v') and f'Roves player {tag} ' not in text(readme):
+                  fail(asset, f'{readme} does not name the release {tag}')
+              if (kind == 'steam') != ('Steamworks SDK redistributable' in text(readme)):
+                  fail(asset, f'{readme} Steam note does not match the package kind')
+              crates = text(readme.replace('README.txt', 'rust-dependencies.txt'))
+              if (kind == 'steam') != ('steamworks ' in crates):
+                  fail(asset, 'rust-dependencies.txt does not match the package kind (steamworks)')
 
           def forbid(asset, files, prefixes):
               for name in files:
@@ -183,11 +196,10 @@ jobs:
               if z is None:
                   continue
               require(asset, files, ['play.exe', 'play.dll', 'play.exe.manifest', 'libcef.dll', 'roves.ico',
-                                     'PROVENANCE.txt', 'SHA256SUMS.txt'])
-              forbid(asset, files, ['game', 'icon.png'] + BUILD_ONLY + ['CREDITS.html'])
-              require(asset, files, [f'provenance/licenses/{name}' for name in LICENSES])
-              if any(n.startswith('provenance/visual-novel-template-') for n in files):
-                  fail(asset, 'still carries the sample game provenance')
+                                     'SHA256SUMS.txt'])
+              forbid(asset, files, ['game', 'icon.png', 'PROVENANCE.txt', 'provenance'] + BUILD_ONLY + ['CREDITS.html'])
+              require(asset, files, [f'licenses/{name}' for name in LICENSES])
+              check_readme(asset, z, files, 'licenses/README.txt', kind)
               if kind == 'steam':
                   require(asset, files, ['steam_api64.dll'])
               else:
@@ -197,13 +209,6 @@ jobs:
                                          'mcp/node_modules/@modelcontextprotocol/server/package.json'])
               else:
                   forbid(asset, files, ['mcp'])
-              provenance = z.read('PROVENANCE.txt').decode('utf-8-sig') if 'PROVENANCE.txt' in files else ''
-              if 'Shell only' not in provenance or 'visual-novel-template' in provenance:
-                  fail(asset, 'PROVENANCE.txt still describes the sample game')
-              if (kind == 'mcp') != ('MCP-enabled development package' in provenance):
-                  fail(asset, 'PROVENANCE.txt MCP section does not match the package kind')
-              if (kind == 'steam') != ('Steam variant (built with --features steam)' in provenance):
-                  fail(asset, 'PROVENANCE.txt Steam section does not match the package kind')
               if 'SHA256SUMS.txt' in files:
                   listed = {}
                   for line in z.read('SHA256SUMS.txt').decode('utf-8-sig').splitlines():
@@ -246,6 +251,7 @@ jobs:
               (require if kind == 'steam' else forbid)(asset, files, [lib])
               resources = f'{app}/Contents/Resources'
               require(asset, files, [f'{resources}/licenses/{name}' for name in LICENSES])
+              check_readme(asset, z, files, f'{resources}/licenses/README.txt', kind)
               if kind == 'mcp':
                   require(asset, files, [f'{resources}/{name}' for name in MCP_FILES])
               else:
@@ -265,6 +271,7 @@ jobs:
                       fail(asset, f'{name} is not executable in the zip (unix modes lost)')
               forbid(asset, files, BUILD_ONLY + ['CREDITS.html'])
               require(asset, files, [f'licenses/{name}' for name in LICENSES])
+              check_readme(asset, z, files, 'licenses/README.txt', kind)
               if 'chrome-sandbox' in files and mode(files['chrome-sandbox']) & stat.S_ISUID:
                   fail(asset, 'chrome-sandbox carries a setuid bit without its root owner')
               (require if kind == 'steam' else forbid)(asset, files, ['libsteam_api.so'])
@@ -322,7 +329,8 @@ jobs:
             restrict unprivileged user namespaces (Ubuntu 23.10+), re-enable it as described in
             [Running elsewhere]($readme).
           - macOS: the \`.app\` is not signed with a Developer ID nor notarized.
-          - Windows packages carry \`PROVENANCE.txt\` (sources, pins, licenses) and their own \`SHA256SUMS.txt\`.
+          - Every package carries its licenses (\`licenses/\`, \`Contents/Resources/licenses/\` on macOS, with a
+            \`README.txt\` and the Rust crates in \`rust-dependencies.txt\`); Windows packages also list their files in \`SHA256SUMS.txt\`.
 
           Documentation: [Roves wiki](https://github.com/DRincs-Productions/roves-wiki).
           Built and verified by [this workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).

@@ -457,9 +457,11 @@ share the reader, `src/content.rs`, mounted by `server.rs`.
 **Layout (format 1).** `roves-content.json` (`{"format": 1, "code": "code.pack", "assets":
 [...]}`; roves-cli also records `compressionLevel` and `maxArchiveSize`, ignored here) next to
 ZIP archives: `code.pack` with `index.html` and every code file (`.html .htm .js .mjs .cjs .css
-.json .webmanifest .map .wasm`), and `data-<top folder>[-N].pack` with everything else, grouped
-by top-level folder (`data-root` for root files) in path order and split at the packer's size
-limit (default 300 MB). Entries are stored (default) or raw deflate (levels 1-9); images, audio,
+.json .webmanifest .map .wasm`), and `<folder>[-<subfolder>][-N].pack` with everything else,
+grouped by the first two folder levels (`assets/images/bg/a.png` in `assets-images.pack`,
+`root.pack` for root files; a folder that takes a used name, such as `root` or `code`, gets a
+`~2` suffix) in path order and split at the packer's size limit (default 300 MB). The player only
+follows the manifest, so the names are roves-cli's choice. Entries are stored (default) or raw deflate (levels 1-9); images, audio,
 video, fonts and archives are always stored. Another format, a missing archive, a duplicate
 entry, an entry outside its archive, a compression other than stored/deflate or `index.html`
 outside `code.pack` stops the launch with an error naming the file; there is no fallback to
@@ -529,12 +531,18 @@ visual-novel-template-roves-cef\
                       removes the build-only CMakeLists.txt, archive.json and libcef.lib)
   vcruntime140*.dll   only if a module imports the MSVC runtime (app-local copy)
   game\               the template's dist\, byte for byte
-  PROVENANCE.txt      engine/template commits, pins, build commands, licenses
-  provenance\         Cargo.lock, rust-dependencies.txt (crate + license), template
-                      package-lock.json and npm ls, imports.txt, licenses\ (Roves, Metal
-                      Mania OFL, CEF-LICENSE.txt, CEF-CREDITS.html moved from the bundle)
+  licenses\           Roves-LICENSE.txt, MetalMania-OFL.txt, CEF-LICENSE.txt, CEF-CREDITS.html
+                      (moved from the bundle), rust-dependencies.txt (crate + license) and
+                      README.txt naming each file and the engine version (.github/release/
+                      write_licenses.py); they must ship with the game
   SHA256SUMS.txt
 ```
+
+The DLL import report (every import of every top-level module and where it resolves) is CI
+evidence (`cef-win-imports.txt`), not part of the package. Up to v0.9.2 the package also had
+`PROVENANCE.txt` and `provenance\` (lockfiles, import report, licenses); they were build
+records nobody downstream needed, so the licenses moved to `licenses\` (the Linux layout) and
+the rest left the package.
 
 **Packaged launch.** Without `--roves-game-dir`, if `<directory of play.exe>\game\index.html`
 exists (and neither `--roves-sustained` nor `--roves-keep-open` is given), the probe runs that
@@ -636,7 +644,7 @@ halved twice to 256 px by SDL3 itself (`SDL_LoadPNG_IO`, SDL 3.4's bundled stb_i
 `SDL_ScaleSurface` linear; `SDL_PremultiplySurfaceAlpha`), set as the window icon
 (`SDL_SetWindowIcon`, unless the game ships its own icon, "Project icon") and uploaded once as a premultiplied `Rgba8Unorm` texture. The
 "Roves" wordmark uses the official font Metal Mania (`resources/fonts/MetalMania-Regular.ttf`,
-SIL OFL 1.1, license copied to `provenance\licenses\`): `build.rs` rasterizes it at 112 px
+SIL OFL 1.1, license copied to `licenses\`): `build.rs` rasterizes it at 112 px
 with ab_glyph (a build-dependency only) into an 8-bit coverage bitmap (196x79 px, tight
 bounds, kerning applied) embedded in `play.dll`; at runtime it is tinted `#F2F2F5`,
 premultiplied and uploaded the same way. No font file and no rasterizer ship in the player.
@@ -925,7 +933,9 @@ three players and `support/cef-host-api-tests` share it. User documentation: the
   create`, packs and checks them, packages the game with `roves bundle --shell-zip` (this
   player, shell-only) `--dlc` and `--no-mods`, and checks the player log: both add-ons loaded
   and run (the DLC's `overrides/index.html` adds its module, which calls `mods.loadAll()`; each
-  shows a badge and logs a `ROVES-CI` line), a repacked copy of the DLC left out, only the DLC
+  shows a badge and logs a `ROVES-CI` line; the mod also draws a spinning star on the game
+  canvas with the game's own pixi.js and @drincs/pixi-vn, recorded in `game/roves-game.json`
+  `shared`, and logs `same-pixi=true`), a repacked copy of the DLC left out, only the DLC
   with `--no-mods`. The package with both add-ons is the `...-mods-windows-x64` artifact. The
   script also runs locally (Windows PowerShell 5.1 or 7) with a released player zip.
 
@@ -975,9 +985,9 @@ ships that DLL next to `play.exe`.
 - **Steam playable package:** `packaging/steam_package.ps1` derives it from the plain package
   (same `play.exe`, CEF runtime, `game\`, icons) with the Steam `play.dll` and the
   redistributable `steam_api64.dll`, after checking that every other file of the Steam bundle
-  is byte-identical in the plain bundle; `provenance\imports.txt` and
-  `rust-dependencies.txt` describe the Steam build, `PROVENANCE.txt` gains a "Steam variant"
-  section and `SHA256SUMS.txt` is rebuilt. CI launches it directly with no Steam client
+  is byte-identical in the plain bundle; `licenses\rust-dependencies.txt` and
+  `licenses\README.txt` describe the Steam build (with the Steamworks redistributable note)
+  and `SHA256SUMS.txt` is rebuilt. CI launches it directly with no Steam client
   (`steam unavailable`, software frame on WARP, startup released, exit 0) and uploads it as
   `visual-novel-template-roves-cef-steam-windows-x64`.
 
@@ -1233,8 +1243,7 @@ ignores dead PIDs).
 default **false**. False: the package is produced exactly as today (no `mcp\` folder). True:
 copy `support/cef-windows-player/mcp/{server.mjs,package.json,package-lock.json,README.md}`
 into `<package>\mcp\`, run `npm ci --omit=dev --ignore-scripts` there (Node 20+), create the
-empty file `<package>\mcp\enabled`, add `mcp-package-lock.json`/`mcp-npm-ls.txt` to the
-provenance, and document the client entry `node <package>\mcp\server.mjs`. No different
+empty file `<package>\mcp\enabled`, and document the client entry `node <package>\mcp\server.mjs`. No different
 engine binary is required. A target without this support (any non-Windows target, or a shell
 release older than the one that ships the bridge) must fail with a clear error instead of
 silently producing a package without MCP.
@@ -1505,7 +1514,7 @@ locally needs MSVC, CMake and
 Pushing a tag `v*.*.*` runs this workflow, `cef-macos-gate.yml` and `cef-linux-gate.yml` as
 reusable workflows on the tag, with all their checks (their push triggers are limited to
 branches, so the tag does not run them a second time); this one gets `release: true`, which
-always produces and smokes the MCP-enabled package and titles `PROVENANCE.txt` as a release.
+always produces and smokes the MCP-enabled package; `licenses/README.txt` names the release tag.
 A publish job (only when all three succeed) turns their artifacts into the release assets
 `roves_shell_windows.zip`, `roves_shell_windows_steam.zip`, `roves_shell_windows_mcp.zip`
 (package contents at the zip root), `roves_shell_macos.zip`, `roves_shell_macos_steam.zip`,
@@ -1727,7 +1736,7 @@ when either:
 Without either, no MCP-enabled artifact is produced and the plain package remains the only
 playable upload. The plain package never changes with the opt-in. (1) `rustc
 --test src/mcp_rules.rs`; the MCP-enabled package = the plain package (same `play.dll`) plus
-`mcp\` (server, `npm ci --omit=dev` dependencies, README, marker `enabled`), provenance and
+`mcp\` (server, `npm ci --omit=dev` dependencies, README, marker `enabled`) and
 `SHA256SUMS.txt` regenerated; `smoke.mjs list-only` on the packaged server. (2) Fixture smoke
 (`mcp/fixture`, CSP `script-src 'self'`, launched from the MCP package with
 `--roves-game-dir --roves-mcp`, WARP): session record published at launch with the expected

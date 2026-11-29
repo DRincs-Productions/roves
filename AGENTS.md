@@ -335,7 +335,7 @@ They are sibling checkouts or submodules of this repository. **Any change here t
 published package surface must be reflected in them in the same turn**, not deferred:
 
 - asset names, variants (standard, Steam, MCP) or the zip layout (executable name, `game/`
-  location, icon files, `mcp/` contents, provenance and `SHA256SUMS.txt`);
+  location, icon files, `mcp/` contents, `licenses/` and `SHA256SUMS.txt`);
 - the project-icon contract (`support/cef-windows-player/packaging/project_icon.py`, mirrored
   by roves-cli `src/icon.ts`, roves-action and Packmaster);
 - player command-line switches or package markers a consumer relies on.
@@ -415,7 +415,7 @@ MCP packages end to end; its `publish` job zips them, checks every zip and creat
 GitHub Release with ten assets: `roves_shell_{windows,macos,linux}.zip`, the same three with
 `_steam` and with `_mcp` (development only), and `SHA256SUMS.txt`. The player workflows test
 the packages with the visual-novel-template sample game; the published zips are the shell
-only (user decision 2026-11-26: `publish` strips `game/`, the sample icon and provenance via
+only (user decision 2026-11-26: `publish` strips `game/` and the sample icon via
 `.github/release/shell_only_windows.py` and `zip -d`). `@drincs/roves-cli` (`roves-cli/`),
 used by roves-action and by Packmaster as a sidecar, adds the developer's build as `game/`. A push to a `release-check/<name>` branch
 runs the same pipeline as a dry run (zips uploaded as the `roves-release-dry-run` artifact,

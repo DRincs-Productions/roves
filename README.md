@@ -140,5 +140,6 @@ details (the changelog kept until 2026-11-28 is at [roves 791eff000a6](https://g
 
 [Mozilla Public License 2.0](LICENSE). Bundled third-party components (CEF/Chromium, SDL3,
 wgpu, wgpu-weld, the Steamworks redistributable) keep their own licenses. Every package ships
-the license texts and Chromium's third-party notices (`provenance\licenses\` on Windows,
-`licenses/` on Linux, `Contents/Resources/licenses/` on macOS).
+the license texts, Chromium's third-party notices, the Rust crates compiled into the player
+(`rust-dependencies.txt`) and a `README.txt` naming each file, in `licenses/` (Windows, Linux) or
+`Contents/Resources/licenses/` (macOS).
