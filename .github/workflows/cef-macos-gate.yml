@@ -59,6 +59,7 @@ jobs:
             support/cef-windows-player/mcp
             resources/fonts
             resources/licenses
+            .github/release
           sparse-checkout-cone-mode: true
       - uses: dtolnay/rust-toolchain@master
         with:
