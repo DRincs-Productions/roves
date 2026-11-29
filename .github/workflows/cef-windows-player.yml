@@ -30,6 +30,9 @@ on:
       # Rasterized at build time (build.rs) into the startup-screen wordmark.
       - 'resources/fonts/MetalMania-Regular.ttf'
       - '.github/workflows/cef-windows-player.yml'
+      # roves-cli (submodule pointer): packs the game content and runs the mods job.
+      - 'roves-cli'
+      - '.github/release/shell_only_windows.py'
   workflow_dispatch:
     inputs:
       enable-mcp:
