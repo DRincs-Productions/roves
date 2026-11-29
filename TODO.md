@@ -20,9 +20,10 @@ librerie condivise da entry chunk con il nome del pacchetto), roves-action (`mod
 
 - [ ] **Mod kit:** `roves bundle` scrive per i modder i tipi dell'API passata a `loadAll`, le librerie condivise, nome e versione del gioco; `roves mod init --kit`. (Il resto di roves-cli è fatto: `mod init/dev/check/pack`, registro `roves-dlc.json`, `bundle --dlc/--no-mods/--project-dir`.)
 - [ ] **`roves mod dev` su macOS/Linux:** provato solo con test sintetici; verificare l'avvio del player e il riavvio su modifica con un pacchetto reale.
-- [ ] **Verifiche reali** (l'utente aggiungerà al template una vista mod/DLC; i test, anche di roves-action, genereranno un DLC e una mod di prova): `core/relaunch` sui tre sistemi (macOS: avvio del binario interno al bundle), DLC grandi (tempo dello SHA-256 all'avvio: valutare una cache per dimensione e data nel profilo), mod con `main` caricata da un gioco Pixi'VN reale.
+- [ ] **Verifiche reali** (la vista DLC & Mods è nel template; il job `mods` della CI Windows prova un DLC e una mod di prova sul pacchetto; manca roves-action): `core/relaunch` sui tre sistemi (macOS: avvio del binario interno al bundle), DLC grandi (tempo dello SHA-256 all'avvio: valutare una cache per dimensione e data nel profilo), mod con `main` caricata da un gioco Pixi'VN reale.
 - [ ] **Packmaster "Mods & DLC" con la sidecar reale:** la schermata è provata solo con test unitari (sidecar 0.6 non ancora pubblicata quando è stata scritta); provarla con la release.
 - [ ] **Steam Workshop (rinviato):** iscrizione alle mod tramite UGC di steamworks-rs.
+- [ ] **Bug npm 10 con vitest 4.1 ([npm/cli#8261](https://github.com/npm/cli/issues/8261)):** `npm install` va in crash ("reading 'edgesOut'", arborist `#loadPeerSet`), anche npm 10.9.11 di Node 22 LTS. I progetti di `roves mod create` usano `.npmrc` con `legacy-peer-deps=true` e `vite` esplicito (roves-cli 0.6.1). Ricontrollare in quale versione npm lo corregge e, quando npm 10 non sarà più rilevante, togliere l'aggiramento.
 
 ## Android: integrazione con Google Play — da implementare
 
