@@ -38,6 +38,11 @@ if (Test-Path -LiteralPath $Out) { throw "$Out already exists" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $script:failed = $false
+# Any exception becomes a GitHub annotation (a plain throw is only in the raw log).
+trap {
+  Write-Output "::error::mods: $($_.Exception.Message) (test-mods.ps1 line $($_.InvocationInfo.ScriptLineNumber))"
+  exit 1
+}
 
 # UTF-8 without BOM in Windows PowerShell 5.1 and PowerShell 7.
 function Write-Utf8([string] $path, [string] $text) {
@@ -47,14 +52,21 @@ function Write-Utf8([string] $path, [string] $text) {
 function Fail([string] $message) { Write-Output "::error::mods: $message"; $script:failed = $true }
 
 function Invoke-Native([string] $what, [scriptblock] $command) {
-  # stdout only (JSON results); stderr goes straight to the console. Windows PowerShell 5.1
-  # turns a native command's stderr into error records: never stop on those, only on the
-  # exit code.
+  # stdout is returned (JSON results); stderr goes to a file, shown when the command fails.
+  # Windows PowerShell 5.1 turns a native command's stderr into error records: never stop on
+  # those, only on the exit code.
   $ErrorActionPreference = 'Continue'
-  $output = & $command
-  if ($LASTEXITCODE -ne 0) {
-    $output | Select-Object -Last 40 | ForEach-Object { Write-Output $_ }
-    throw "$what failed (exit $LASTEXITCODE)"
+  $stderr = [System.IO.Path]::GetTempFileName()
+  $output = & $command 2> $stderr
+  $code = $LASTEXITCODE
+  $errors = @(Get-Content -LiteralPath $stderr | ForEach-Object { "$_" } |
+    Where-Object { $_ -and $_ -notmatch 'ExperimentalWarning|Support for loading ES Module|--trace-warnings' })
+  Remove-Item -LiteralPath $stderr -ErrorAction SilentlyContinue
+  $errors | ForEach-Object { Write-Host $_ }
+  if ($code -ne 0) {
+    $output | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
+    $tail = ($errors + @($output) | Select-Object -Last 8) -join ' | '
+    throw "$what failed (exit $code): $tail"
   }
   return $output
 }
