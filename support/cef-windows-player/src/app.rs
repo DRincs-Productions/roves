@@ -24,7 +24,7 @@ use crate::game_rules::{
     WheelAction, WheelInput, WheelMarker, WheelTest, gpu_cache_cold, is_click_marker, key_marker,
     load_status_ok, on_origin, origin_port, paint_path, parse_origin_port, parse_test_key_delay,
     parse_test_wheel_delay, player_profile_name, splash_indicator, splash_layout,
-    suspension_change, wheel_marker,
+    suspension_change, warmup_page, wheel_marker,
 };
 use crate::mcp::Call;
 use crate::splash::{
@@ -242,18 +242,39 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
     let steam = start_steam(&log, &options, &cef_path);
     // First-launch preparation (README "First-launch preparation"): a game that declares it
     // draws its heavy screens under the startup screen while the GPU caches are cold.
+    let cold = options.game.is_some() && gpu_cache_cold(&options.cache_dir, &cef_version());
     let prepare = options.game.as_ref().map(|game| {
         let declared = crate::game::server::mods::Game::read(&game.dir)
             .ok()
             .flatten()
             .is_some_and(|game| game.prepare);
-        let cold = gpu_cache_cold(&options.cache_dir, &cef_version());
         log.line(format_args!(
             "startup prepare declared={declared} gpu-cache-cold={cold} needed={}",
             declared && cold
         ));
         Arc::new(crate::game::host_api::Prepare::new(declared && cold))
     });
+    // Shader warmup (README "First-launch preparation"): on a cold GPU cache, a second
+    // windowless browser draws the CSS effects `roves bundle` found in the game's build.
+    let warmup = match options.game.as_ref() {
+        Some(game) if cold => match crate::game::server::mods::Effects::read(&game.dir) {
+            Ok(Some(effects)) => {
+                let page = warmup_page(&effects.root, &effects.effects);
+                log.line(format_args!(
+                    "startup warmup effects={} page_bytes={}",
+                    effects.effects.len(),
+                    page.as_ref().map_or(0, String::len)
+                ));
+                page
+            },
+            Ok(None) => None,
+            Err(error) => {
+                log.line(format_args!("startup warmup skipped error={error}"));
+                None
+            },
+        },
+        _ => None,
+    };
     let server = match options.game.as_ref() {
         Some(game) => match start_game_server(
             &log,
@@ -420,6 +441,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         released_at: None,
         prepare,
         prepare_ended: false,
+        cold,
+        warmup_page: warmup,
+        warmup_started: false,
+        marker_written: false,
         failures: 0,
         checks: 0,
         exit_code: None,
@@ -1191,6 +1216,15 @@ struct Probe {
     prepare: Option<Arc<crate::game::host_api::Prepare>>,
     /// The preparation ended (done or `PREPARE_HOLD_CAP`) and was logged.
     prepare_ended: bool,
+    /// Game mode: the GPU caches were cold at launch (`gpu_cache_cold`).
+    cold: bool,
+    /// Game mode, cold GPU cache: the shader warmup page, taken when the window exists
+    /// (`State::warmup`).
+    warmup_page: Option<String>,
+    /// The warmup browser was started.
+    warmup_started: bool,
+    /// The preparation marker was written for this launch.
+    marker_written: bool,
     /// Game mode with `Options::mcp` only: the local MCP bridge, dropped (session record
     /// removed) when the run starts closing.
     mcp: Option<crate::mcp::Bridge>,
@@ -1243,6 +1277,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// the CEF runtime (`cef::shutdown` on drop).
 struct State {
     producer: WindowsCefProducer,
+    /// Game mode, cold GPU cache: the shader warmup browser (`crate::warmup`), dropped once
+    /// closed; always before `producer` and the device.
+    warmup: Option<crate::warmup::Warmup>,
     frame: Option<ImportedTexture>,
     composed_target: Option<wgpu::Texture>,
     blit: Blit,
@@ -1547,6 +1584,34 @@ impl Probe {
             ));
         }
         let runtime = self.runtime.take().ok_or("CEF runtime already consumed")?;
+        // Shader warmup: started before the game browser, so its shaders compile while the
+        // game's scripts load (both share Chromium's GPU process and its pipeline caches).
+        let warmup = self.warmup_page.take().and_then(|page| {
+            match crate::warmup::Warmup::start(
+                &runtime,
+                &host,
+                &page,
+                size,
+                window.display_scale(),
+                paint == PaintPath::Accelerated,
+            ) {
+                Ok(warmup) => {
+                    self.warmup_started = true;
+                    self.log.line(format_args!(
+                        "startup warmup started size={}x{} scale={}",
+                        size.width,
+                        size.height,
+                        window.display_scale()
+                    ));
+                    Some(warmup)
+                },
+                Err(error) => {
+                    self.log
+                        .line(format_args!("startup warmup not started error={error}"));
+                    None
+                },
+            }
+        });
         let game_origin = self.server.as_ref().map(|server| server.origin.clone());
         let url = match game_origin {
             Some(origin) => format!("{origin}/"),
@@ -1605,6 +1670,7 @@ impl Probe {
         ));
         Ok(State {
             producer,
+            warmup,
             frame: None,
             composed_target,
             blit,
@@ -1652,6 +1718,8 @@ impl Probe {
             return;
         }
         self.end_prepare();
+        self.step_warmup();
+        self.write_prepare_marker();
         let Some(s) = self.state.as_mut() else { return };
         let mut timings = self.timings.as_mut().filter(|_| record);
 
@@ -1755,11 +1823,12 @@ impl Probe {
             gate.end_turn(self.last_generation);
         }
         // Field reads only: `s` borrows `self.state`.
-        let held = !self.prepare_ended
+        let held = (!self.prepare_ended
             && self
                 .prepare
                 .as_deref()
-                .is_some_and(crate::game::host_api::Prepare::holding);
+                .is_some_and(crate::game::host_api::Prepare::holding))
+            || s.warmup.as_ref().is_some_and(crate::warmup::Warmup::running);
 
         let composed = match (self.gate, s.splash.as_ref()) {
             (Some(gate), Some(splash)) if !gate.released() || held => {
@@ -2983,6 +3052,9 @@ impl Probe {
                     input.forwarded, input.rejected, input.discarded, self.console.seen
                 ));
             }
+            if let Some(warmup) = s.warmup.as_mut() {
+                warmup.close();
+            }
             if let Err(error) = s.producer.close() {
                 self.log.line(format_args!("FAIL producer close: {error}"));
                 self.failures += 1;
@@ -2999,11 +3071,13 @@ impl Probe {
             let _ = s.host.device.poll(wgpu::PollType::wait_indefinitely());
             let State {
                 producer,
+                warmup,
                 frame,
                 composed_target,
                 runtime,
                 ..
             } = s;
+            drop(warmup);
             drop(frame);
             drop(producer);
             drop(composed_target);
@@ -3078,7 +3152,9 @@ impl Probe {
         if self.phase != Phase::Closing {
             return false;
         }
-        if self.state.as_ref().is_none_or(|s| s.producer.is_closed()) {
+        if self.state.as_ref().is_none_or(|s| {
+            s.producer.is_closed() && s.warmup.as_ref().is_none_or(crate::warmup::Warmup::is_closed)
+        }) {
             self.log.line(format_args!("browser closed"));
             return true;
         }
@@ -3097,16 +3173,63 @@ impl Probe {
 
     /// First-launch preparation still holding the startup screen over the released game.
     fn prepare_held(&self) -> bool {
-        !self.prepare_ended
+        (!self.prepare_ended
             && self
                 .prepare
                 .as_deref()
-                .is_some_and(crate::game::host_api::Prepare::holding)
+                .is_some_and(crate::game::host_api::Prepare::holding))
+            || self
+                .state
+                .as_ref()
+                .and_then(|s| s.warmup.as_ref())
+                .is_some_and(crate::warmup::Warmup::running)
     }
 
-    /// Ends the preparation once the game called `core/prepared` or `PREPARE_HOLD_CAP`
-    /// passed since the release, and records it for this CEF build in the cache directory
-    /// (a game that never calls `prepared` costs the cap once, not at every launch).
+    /// Shader warmup: one step per loop turn; logs its end, drops the browser once closed.
+    fn step_warmup(&mut self) {
+        let Some(s) = self.state.as_mut() else { return };
+        let Some(warmup) = s.warmup.as_mut() else { return };
+        if let Some(ended) = warmup.step() {
+            self.log.line(format_args!(
+                "startup warmup ended reason={} elapsed_ms={} frames={}",
+                ended.reason,
+                ended.elapsed.as_millis(),
+                ended.frames
+            ));
+        }
+        if !warmup.running() && warmup.is_closed() {
+            s.warmup = None;
+            self.log.line(format_args!("startup warmup browser closed"));
+        }
+    }
+
+    /// Records the preparation for this CEF build in the cache directory once the game's
+    /// preparation and the shader warmup that ran on this cold launch both ended, so later
+    /// launches skip them (`gpu_cache_cold`).
+    fn write_prepare_marker(&mut self) {
+        let prepared = self
+            .prepare
+            .as_deref()
+            .is_some_and(crate::game::host_api::Prepare::needed);
+        if !self.cold || self.marker_written || !(prepared || self.warmup_started) {
+            return;
+        }
+        if (prepared && !self.prepare_ended) || self.prepare_held() {
+            return;
+        }
+        self.marker_written = true;
+        let marker = self.options.cache_dir.join(PREPARE_MARKER_FILE);
+        let written = std::fs::write(&marker, cef_version() + "\n");
+        self.log.line(format_args!(
+            "startup prepare marker-written={} game-prepared={prepared} warmup={}",
+            written.is_ok(),
+            self.warmup_started
+        ));
+    }
+
+    /// Ends the game's preparation once it called `core/prepared` or `PREPARE_HOLD_CAP`
+    /// passed since the release (`write_prepare_marker` then records it, so a game that never
+    /// calls `prepared` costs the cap once, not at every launch).
     fn end_prepare(&mut self) {
         let (Some(prepare), Some(released_at)) = (self.prepare.as_deref(), self.released_at) else {
             return;
@@ -3119,24 +3242,13 @@ impl Probe {
             return;
         }
         self.prepare_ended = true;
-        let needed = prepare.needed();
-        if !needed {
+        if !prepare.needed() {
             return;
         }
-        let marker = self.options.cache_dir.join(PREPARE_MARKER_FILE);
-        let written = std::fs::write(
-            &marker,
-            format!(
-                "{}
-",
-                cef_version()
-            ),
-        );
         self.log.line(format_args!(
-            "startup prepare ended reason={} held_ms={} marker-written={}",
+            "startup prepare ended reason={} held_ms={}",
             if prepare.holding() { "timeout" } else { "done" },
-            released_at.elapsed().as_millis(),
-            written.is_ok()
+            released_at.elapsed().as_millis()
         ));
     }
 

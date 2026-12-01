@@ -1701,12 +1701,14 @@ jobs:
           if ($failed) { exit 1 }
       # First-launch preparation (README "First-use GPU stalls and first-launch preparation"):
       # a throw-away copy of the package whose game is support/cef-windows-player/prepare-fixture
-      # ("prepare": true in its roves-game.json), launched twice with the same cache directory.
-      # Launch 1 starts on a cold GPU cache: core/prepare_needed must answer true, the fixture
-      # draws a heavy screen under the startup screen and calls core/prepared, the player ends
-      # the hold with reason=done and writes the roves-prepared marker. Launch 2 must not
-      # prepare when Chromium left GPU cache entries (on WARP it may write none; then the
-      # cache is still cold and launch 2 prepares again, which the step accepts and reports).
+      # ("prepare": true in its roves-game.json, CSS effects in its roves-effects.json), launched
+      # twice with the same cache directory. Launch 1 starts on a cold GPU cache: the shader
+      # warmup browser draws the effects and reports done; core/prepare_needed must answer true,
+      # the fixture draws a heavy screen under the startup screen and calls core/prepared, the
+      # player ends the hold with reason=done and, once both ended, writes the roves-prepared
+      # marker. Launch 2 must neither warm up nor prepare when Chromium left GPU cache entries
+      # (on WARP it may write none; then the cache is still cold and launch 2 does both again,
+      # which the step accepts and reports).
       - name: first-launch preparation in the packaged player (cold, then warm)
         if: (success() || failure()) && steps.package.outcome == 'success'
         shell: pwsh
@@ -1746,7 +1748,10 @@ jobs:
           $cold = Invoke-Player 'cold'
           Require $cold @('startup prepare declared=true gpu-cache-cold=true needed=true$',
             'roves-prepare needed=true', 'roves-prepare prepared=true needed-after=false',
-            'startup prepare ended reason=done held_ms=\d+ marker-written=true$',
+            'startup prepare ended reason=done held_ms=\d+$',
+            'startup warmup effects=6 page_bytes=\d+$', 'startup warmup started size=',
+            'startup warmup ended reason=done elapsed_ms=\d+ frames=\d+$', 'startup warmup browser closed',
+            'startup prepare marker-written=true game-prepared=true warmup=true$',
             '^roves-cef-win startup released generation=\d+ ')
           # Player mode: the CEF cache path is <profile root>\cef (PLAYER_CEF_DIR).
           $cef = Join-Path $cache 'cef'
@@ -1760,10 +1765,11 @@ jobs:
           $warm = Invoke-Player 'warm'
           if ($entries) {
             Require $warm @('startup prepare declared=true gpu-cache-cold=false needed=false$', 'roves-prepare needed=false')
-            if ($warm.lines | Select-String -Pattern 'startup prepare ended') { Write-Output '::error::warm launch prepared again'; $failed = $true }
+            if ($warm.lines | Select-String -Pattern 'startup prepare ended|startup warmup') { Write-Output '::error::warm launch prepared or warmed up again'; $failed = $true }
           } else {
             Write-Output '::notice::no GPU cache entries (software paint): the warm launch is still cold and prepares again'
-            Require $warm @('startup prepare declared=true gpu-cache-cold=true needed=true$', 'startup prepare ended reason=done')
+            Require $warm @('startup prepare declared=true gpu-cache-cold=true needed=true$', 'startup prepare ended reason=done',
+              'startup warmup ended reason=done')
           }
           Start-Sleep -Seconds 2
           if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $failed = $true }

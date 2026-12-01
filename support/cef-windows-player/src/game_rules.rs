@@ -1112,6 +1112,142 @@ pub(crate) fn gpu_cache_cold(cache_dir: &std::path::Path, cef_version: &str) -> 
     !prepared || !(has_entries("GPUPersistentCache") || has_entries("GrShaderCache"))
 }
 
+/// Shader warmup (README "First-launch preparation"): the title the warmup page sets once it
+/// drew its effects for a few frames.
+pub(crate) const WARMUP_DONE_TITLE: &str = "roves-warmup-done";
+/// At most this many effects are drawn (three cells each), so the page fits one viewport:
+/// cells outside it would not be drawn, and their shaders not compiled.
+pub(crate) const WARMUP_MAX_EFFECTS: usize = 120;
+/// Animation frames the warmup page draws before it reports done.
+const WARMUP_FRAMES: u32 = 8;
+/// The properties an effect may set: the ones that pick GPU shaders (filters, shadows,
+/// blending, masks, gradients, opacity, transforms). Layout properties are dropped, so an
+/// effect cannot move its cell out of the viewport or hide it.
+const WARMUP_PROPERTIES: &[&str] = &[
+    "backdrop-filter",
+    "-webkit-backdrop-filter",
+    "filter",
+    "box-shadow",
+    "text-shadow",
+    "opacity",
+    "mix-blend-mode",
+    "background-blend-mode",
+    "isolation",
+    "background",
+    "background-color",
+    "background-image",
+    "mask",
+    "mask-image",
+    "-webkit-mask",
+    "-webkit-mask-image",
+    "clip-path",
+    "border-radius",
+    "transform",
+    "color",
+];
+/// Fixed part of the warmup page: a striped backdrop behind every cell (backdrop filters
+/// need content behind them), and per effect a plain cell, a half-transparent one and an
+/// animated composited layer (the opening/closing animation of a dialog).
+const WARMUP_BASE_CSS: &str = "html,body{margin:0;overflow:hidden}\
+body{display:flex;flex-wrap:wrap;align-content:flex-start;\
+background:linear-gradient(135deg,#1d3557,#e63946);font:12px/1 sans-serif;color:#fff}\
+.c{position:relative;width:32px;height:24px;margin:1px;\
+background:repeating-linear-gradient(45deg,#fff 0 3px,#000 3px 6px)}\
+.c>b{position:absolute;inset:3px;font-weight:normal}\
+.h>b{opacity:.5}\
+.a>b{will-change:transform,opacity;animation:w .5s linear infinite alternate}\
+@keyframes w{from{opacity:.3;transform:translateX(1px) scale(.95)}to{opacity:1;transform:none}}";
+
+/// A custom property name (`--blur-xs`), which effects and `root` may set so that the
+/// `var()` references of the game's CSS (Tailwind) resolve as in the game.
+fn warmup_custom_property(name: &str) -> bool {
+    name.strip_prefix("--").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest.len() <= 128
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// A declaration value the warmup page accepts: nothing that leaves the declaration (`;`,
+/// braces, `<` for `</style>`, comments, escapes) and nothing that loads a resource (the
+/// page has no network and must not try).
+fn warmup_value_ok(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    !value.trim().is_empty()
+        && value.len() <= 1024
+        && !value.contains(['<', '>', '{', '}', ';', '\\', '@'])
+        && !value.contains("/*")
+        && !["url(", "image-set(", "src(", "image(", "element("]
+            .iter()
+            .any(|f| lower.contains(f))
+}
+
+fn warmup_declarations(
+    css: &mut String,
+    declarations: &[(String, String)],
+    allowed: impl Fn(&str) -> bool,
+) -> usize {
+    let mut kept = 0;
+    for (property, value) in declarations {
+        let property = property.trim().to_ascii_lowercase();
+        if allowed(&property) && warmup_value_ok(value) {
+            css.push_str(&property);
+            css.push(':');
+            css.push_str(value.trim());
+            css.push(';');
+            kept += 1;
+        }
+    }
+    kept
+}
+
+/// The warmup page for the game's `roves-effects.json`: `root` custom properties on `:root`,
+/// then for each effect (at most [`WARMUP_MAX_EFFECTS`]) a class with its accepted
+/// declarations and three cells using it. A script sets [`WARMUP_DONE_TITLE`] after
+/// [`WARMUP_FRAMES`] animation frames. Returns `None` when no effect keeps a shader-picking
+/// declaration (custom properties alone draw nothing).
+pub(crate) fn warmup_page(
+    root: &[(String, String)],
+    effects: &[Vec<(String, String)>],
+) -> Option<String> {
+    let mut css = String::from(WARMUP_BASE_CSS);
+    css.push_str(":root{");
+    warmup_declarations(&mut css, root, warmup_custom_property);
+    css.push('}');
+    let mut cells = String::new();
+    let mut drawn = 0;
+    for effect in effects {
+        if drawn == WARMUP_MAX_EFFECTS {
+            break;
+        }
+        let shading = effect.iter().any(|(property, value)| {
+            WARMUP_PROPERTIES.contains(&property.trim().to_ascii_lowercase().as_str())
+                && warmup_value_ok(value)
+        });
+        if !shading {
+            continue;
+        }
+        css.push_str(&format!(".e{drawn}{{"));
+        warmup_declarations(&mut css, effect, |property| {
+            WARMUP_PROPERTIES.contains(&property) || warmup_custom_property(property)
+        });
+        css.push('}');
+        for variant in ["c", "c h", "c a"] {
+            cells.push_str(&format!("<i class=\"{variant}\"><b class=\"e{drawn}\">Aa</b></i>"));
+        }
+        drawn += 1;
+    }
+    (drawn > 0).then(|| {
+        format!(
+            "<!doctype html><meta charset=utf-8><title>roves-warmup</title><style>{css}</style>\
+<body>{cells}<script>let n=0;const f=()=>{{if(++n>={WARMUP_FRAMES})document.title=\
+\"{WARMUP_DONE_TITLE}\";else requestAnimationFrame(f)}};requestAnimationFrame(f)</script>"
+        )
+    })
+}
+
 /// Startup screen: top-left corners of a column of `items` (`(width, height)` in physical
 /// pixels, top to bottom, `None` = not drawn) centred in a `w` x `h` target, `gap` pixels
 /// apart. While the column does not fit, its leading item is dropped (logo first, then the
@@ -2247,6 +2383,42 @@ mod tests {
         std::fs::remove_dir_all(dir.join("GPUPersistentCache")).unwrap();
         assert!(gpu_cache_cold(&dir, "154.1"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn warmup_page_keeps_only_shader_declarations() {
+        let pair = |p: &str, v: &str| (p.to_owned(), v.to_owned());
+        let root = vec![pair("--blur-xs", "4px"), pair("color", "red")];
+        let effects = vec![
+            // Tailwind v4 `backdrop-blur-xs`: custom properties resolved by the browser.
+            vec![
+                pair("--tw-backdrop-blur", "blur(var(--blur-xs))"),
+                pair("backdrop-filter", "var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,)"),
+                pair("position", "fixed"),
+            ],
+            // Nothing that picks a shader: skipped.
+            vec![pair("--only", "1px"), pair("display", "none")],
+            // Unsafe or loading values are dropped, the rest kept.
+            vec![
+                pair("box-shadow", "0 25px 50px -12px rgb(0 0 0 / .25)"),
+                pair("mask-image", "url(https://example.com/m.png)"),
+                pair("filter", "blur(2px)}</style><script>"),
+            ],
+        ];
+        let page = warmup_page(&root, &effects).unwrap();
+        assert!(page.contains(":root{--blur-xs:4px;}"));
+        assert!(page.contains(".e0{--tw-backdrop-blur:blur(var(--blur-xs));backdrop-filter:var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,);}"));
+        assert!(page.contains(".e1{box-shadow:0 25px 50px -12px rgb(0 0 0 / .25);}"));
+        assert!(!page.contains("position:fixed") && !page.contains("display:none"));
+        assert!(!page.contains("example.com") && !page.contains("blur(2px)"));
+        assert!(!page.contains(".e2"));
+        assert_eq!(page.matches("class=\"e0\"").count(), 3);
+        assert!(page.contains(WARMUP_DONE_TITLE));
+        // Capped to one viewport; nothing to draw gives no page.
+        let many = vec![vec![pair("filter", "blur(1px)")]; WARMUP_MAX_EFFECTS + 5];
+        let page = warmup_page(&[], &many).unwrap();
+        assert_eq!(page.matches("<i ").count(), WARMUP_MAX_EFFECTS * 3);
+        assert_eq!(warmup_page(&root, &[vec![pair("--x", "1")]]), None);
     }
 
     #[test]

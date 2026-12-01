@@ -35,6 +35,8 @@ use game::host_api;
 #[cfg(windows)]
 mod timings;
 #[cfg(windows)]
+mod warmup;
+#[cfg(windows)]
 mod window_icon;
 
 /// Called by bootstrap.exe for the browser process and every CEF subprocess. The browser
