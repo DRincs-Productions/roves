@@ -1317,6 +1317,14 @@ drawing the real screen once did (33 ms at the first real open). So the player d
   them), which compiles exactly the pipelines they need. A driver update also invalidates
   Chromium's cache but is not detected. The macOS and Linux players answer `false` for now.
 
+Measured 2026-12-01 with the CI-built player (NVIDIA, 60 Hz, visual-novel-template settings
+dialog, longest frame of the first open, 3 launches each from a deleted profile): v0.9.3
+167-200 ms; faster compiles 83-133 ms; faster compiles plus a preparation that opens and
+closes the dialog under the startup screen 33 ms (the same as the second open), for 1.4 s
+more startup screen on that launch only. Later launches do not prepare (`needed=false`);
+their first open is 67 ms, mostly the game's own React render of the dialog (a script long
+animation frame of 62-78 ms), as with v0.9.3 (50-117 ms).
+
 Log lines: `startup prepare declared=<bool> gpu-cache-cold=<bool> needed=<bool>` and, after a
 preparation, `startup prepare ended reason=<done|timeout> held_ms=<n> marker-written=<bool>`.
 
