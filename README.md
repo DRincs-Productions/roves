@@ -78,6 +78,16 @@ v0.9.2. Details in
 the [wiki](https://github.com/DRincs-Productions/roves-wiki) and
 [support/cef-windows-player/README.md](support/cef-windows-player/README.md) ("Mods and DLC").
 
+### First-launch preparation (in development, Windows)
+
+On a launch with a cold GPU cache (first launch, after an update) the first opening of a
+screen with new effects can freeze one frame while the GPU compiles its shaders. The Windows
+player compiles them faster, and a game that calls `prepare()` from
+`@drincs/roves-api/startup` draws its heavy screens once under the startup screen on those
+launches only (`roves bundle` detects the call). Details in
+[support/cef-windows-player/README.md](support/cef-windows-player/README.md) ("First-use GPU
+stalls and first-launch preparation").
+
 ## Mobile (experimental)
 
 Android APKs and iOS builds still come from the earlier Servo-based engine at the tag

@@ -106,7 +106,12 @@ and on Windows symlinks of macOS/Linux packages may not be creatable there (a wa
 3. Adds the game as `game/`: packed into archives once for every platform (default) or as loose
    files. Release assets from v0.9.0 are the player shell only; an older base that still has a
    `game/` (and sample icon/provenance) has them dropped. Every package keeps its `licenses/`
-   folder (macOS: `Contents/Resources/licenses/`), which must ship with the game.
+   folder (macOS: `Contents/Resources/licenses/`), which must ship with the game. With the
+   game's `package.json` it writes `game/roves-game.json` (identity, mods, shared libraries)
+   and sets `"prepare": true` when the build calls `prepare()` from
+   `@drincs/roves-api/startup` (in development, `gpu-first-launch` branch): on a launch with a
+   cold GPU cache the player then keeps its startup screen up while the game draws its heavy
+   screens once, so their first real opening does not stall on shader compilation.
 4. Applies the project icon; on Windows patches `play.exe`'s icon resource (pure JS).
 5. Drops `mcp/` unless `--enable-mcp`; writes `steam_appid.txt` with `--steam-app-id`.
 6. Windows: regenerates `SHA256SUMS.txt` (and, with a player up to v0.9.2, adds a "Game
