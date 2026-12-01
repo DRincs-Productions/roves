@@ -1127,13 +1127,27 @@ jobs:
           $tools = Join-Path $env:RUNNER_TEMP 'roves-icon-tools'
           if (Test-Path -LiteralPath $tools) { Write-Output "::error::$tools already exists"; exit 1 }
           New-Item -ItemType Directory -Force $tools | Out-Null
-          python -m pip install --disable-pip-version-check --only-binary=:all: 'pillow==11.3.0'
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Network fetches (PyPI, GitHub releases) are retried: a transient failure here
+          # skipped every packaged-player step of a run.
+          foreach ($try in 1..3) {
+            python -m pip install --disable-pip-version-check --only-binary=:all: 'pillow==11.3.0'
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 3) { Write-Output '::error::pip install pillow failed 3 times'; exit 1 }
+            Start-Sleep -Seconds (10 * $try)
+          }
           $ico = Join-Path $tools 'roves.ico'
           python -I -c "import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert('RGBA'); im.save(sys.argv[2], format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)]); print(Image.__version__)" (Join-Path $env:GITHUB_WORKSPACE 'icon.png') $ico
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ico)) { Write-Output '::error::icon conversion failed'; exit 1 }
           $rcedit = Join-Path $tools 'rcedit-x64.exe'
-          Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
+          foreach ($try in 1..3) {
+            try {
+              Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
+              break
+            } catch {
+              if ($try -eq 3) { Write-Output "::error::rcedit download failed 3 times: $_"; exit 1 }
+              Start-Sleep -Seconds (10 * $try)
+            }
+          }
           $hash = (Get-FileHash -Algorithm SHA256 $rcedit).Hash.ToLowerInvariant()
           if ($hash -ne '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a') {
             Write-Output "::error::rcedit-x64.exe SHA-256 $hash does not match the pin"; exit 1
