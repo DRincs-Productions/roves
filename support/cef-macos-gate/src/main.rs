@@ -328,6 +328,7 @@ mod gate {
                 }),
                 steam: steam.clone(),
                 mods: Some(std::sync::Arc::new(mods.clone())),
+                prepare: None,
             });
             match saves {
                 Ok(dir) => println!("gate: host api saves dir={}", dir.display()),

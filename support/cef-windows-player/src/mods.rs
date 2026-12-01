@@ -150,6 +150,9 @@ pub struct Game {
     pub dlc: BTreeMap<String, BTreeMap<String, String>>,
     /// Libraries the game shares with add-ons.
     pub shared: BTreeMap<String, SharedLib>,
+    /// The game draws its heavy screens under the startup screen on a launch with a cold GPU
+    /// cache (`roves-game.json` `prepare`, README "First-launch preparation").
+    pub prepare: bool,
 }
 
 /// One shared library of `roves-game.json`.
@@ -233,6 +236,7 @@ impl Game {
             mods: json["mods"].as_bool().unwrap_or(true),
             dlc,
             shared,
+            prepare: json["prepare"].as_bool().unwrap_or(false),
         })
     }
 }
@@ -999,6 +1003,16 @@ mod tests {
             Game::parse(r#"{"format":1,"name":"g","version":"1.0.0"}"#)
                 .unwrap()
                 .mods
+        );
+        assert!(
+            !Game::parse(r#"{"format":1,"name":"g","version":"1.0.0"}"#)
+                .unwrap()
+                .prepare
+        );
+        assert!(
+            Game::parse(r#"{"format":1,"name":"g","version":"1.0.0","prepare":true}"#)
+                .unwrap()
+                .prepare
         );
         assert!(Game::parse(r#"{"format":2,"name":"g","version":"1.0.0"}"#).is_err());
         assert!(Game::parse(r#"{"format":1,"name":"g","version":"one"}"#).is_err());
