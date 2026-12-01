@@ -1734,11 +1734,13 @@ jobs:
             'roves-prepare needed=true', 'roves-prepare prepared=true needed-after=false',
             'startup prepare ended reason=done held_ms=\d+ marker-written=true$',
             '^roves-cef-win startup released generation=\d+ ')
-          $marker = Join-Path $cache 'roves-prepared'
+          # Player mode: the CEF cache path is <profile root>\cef (PLAYER_CEF_DIR).
+          $cef = Join-Path $cache 'cef'
+          $marker = Join-Path $cef 'roves-prepared'
           if (-not (Test-Path -LiteralPath $marker)) { Write-Output '::error::roves-prepared marker missing after the cold launch'; $failed = $true }
           else { Write-Output "::notice::roves-prepared marker: $((Get-Content -Raw $marker).Trim())" }
           $entries = @('GPUPersistentCache', 'GrShaderCache') | Where-Object {
-            (Test-Path -LiteralPath (Join-Path $cache $_)) -and (Get-ChildItem -LiteralPath (Join-Path $cache $_) -Force | Select-Object -First 1)
+            (Test-Path -LiteralPath (Join-Path $cef $_)) -and (Get-ChildItem -LiteralPath (Join-Path $cef $_) -Force | Select-Object -First 1)
           }
           Write-Output "::notice::GPU caches with entries after the cold launch: $($entries -join ', ')"
           $warm = Invoke-Player 'warm'
