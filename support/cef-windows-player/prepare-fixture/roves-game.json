@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "roves-prepare-fixture",
+  "version": "1.0.0",
+  "mods": false,
+  "dlc": {},
+  "shared": {},
+  "prepare": true
+}
