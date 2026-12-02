@@ -14,6 +14,9 @@ SDL3 for windows and input and wgpu to present frames on the GPU. The desktop sh
 tuned for games and runs your JavaScript in Chromium's V8 with familiar web APIs such as
 Canvas, WebGL, and Web Audio.
 
+Use your preferred web game engine or rendering library, such as PixiJS or Three.js.
+You can also use a framework like React for menus, overlays, or the rest of the interface.
+
 Roves provides prebuilt desktop shells, so you can package your game without installing a
 Rust or C toolchain. Your game can access native Roves features from JavaScript or TypeScript
 through [`@drincs/roves-api`](https://github.com/DRincs-Productions/roves-api).
