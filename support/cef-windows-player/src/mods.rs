@@ -155,62 +155,6 @@ pub struct Game {
     pub prepare: bool,
 }
 
-/// The game's CSS effects for the shader warmup, written by `roves bundle` next to
-/// [`GAME_FILE`] (README "First-launch preparation").
-pub const EFFECTS_FILE: &str = "roves-effects.json";
-/// The only [`EFFECTS_FILE`] format this player reads.
-const EFFECTS_FORMAT: u64 = 1;
-
-/// [`EFFECTS_FILE`]: `root` custom properties (the `:root` variables the effects reference)
-/// and one declaration list (`property` -> `value`) per effect. The page builder
-/// (`game_rules::warmup_page`) decides what it draws; this only checks the shape.
-pub struct Effects {
-    pub root: Vec<(String, String)>,
-    pub effects: Vec<Vec<(String, String)>>,
-}
-
-impl Effects {
-    /// `Ok(None)` without the file (no warmup); errors name what is wrong.
-    pub fn read(game_dir: &Path) -> Result<Option<Effects>, String> {
-        let path = game_dir.join(EFFECTS_FILE);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        Effects::parse(&text)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    pub fn parse(text: &str) -> Result<Effects, String> {
-        let json: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if json["format"].as_u64() != Some(EFFECTS_FORMAT) {
-            return Err(format!("this player reads format {EFFECTS_FORMAT}"));
-        }
-        let declarations = |value: &Value| {
-            value.as_object().map(|map| {
-                map.iter()
-                    .filter_map(|(property, value)| {
-                        Some((property.clone(), value.as_str()?.to_owned()))
-                    })
-                    .collect::<Vec<_>>()
-            })
-        };
-        let root = match &json["root"] {
-            Value::Null => Vec::new(),
-            root => declarations(root).ok_or("\"root\" is not an object")?,
-        };
-        let effects = json["effects"]
-            .as_array()
-            .ok_or("no \"effects\" array")?
-            .iter()
-            .map(|effect| declarations(effect).ok_or("an effect is not an object"))
-            .collect::<Result<_, _>>()?;
-        Ok(Effects { root, effects })
-    }
-}
-
 /// One shared library of `roves-game.json`.
 #[derive(Clone, Debug)]
 pub struct SharedLib {
@@ -1051,21 +995,6 @@ mod tests {
                 body,
             },
         )
-    }
-
-    #[test]
-    fn effects_file() {
-        let effects = Effects::parse(
-            r#"{"format":1,"root":{"--blur-xs":"4px","n":1},"effects":[{"backdrop-filter":"blur(var(--blur-xs))"},{}]}"#,
-        )
-        .unwrap();
-        assert_eq!(effects.root, vec![("--blur-xs".to_owned(), "4px".to_owned())]);
-        assert_eq!(effects.effects.len(), 2);
-        assert_eq!(effects.effects[0][0].1, "blur(var(--blur-xs))");
-        assert!(Effects::parse(r#"{"format":1,"effects":[]}"#).unwrap().root.is_empty());
-        assert!(Effects::parse(r#"{"format":2,"effects":[]}"#).is_err());
-        assert!(Effects::parse(r#"{"format":1}"#).is_err());
-        assert!(Effects::parse(r#"{"format":1,"effects":["x"]}"#).is_err());
     }
 
     #[test]

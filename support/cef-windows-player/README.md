@@ -1293,8 +1293,8 @@ use: the cache keys include adapter, driver, Chromium, Skia and Dawn versions (a
 another machine is useless), and `kSkiaGraphitePrecompilation`
 (`gpu/command_buffer/service/graphite_precompile.cc`, off by default) only covers a fixed list
 without blur. Measured with `--enable-skia-graphite-precompilation`: 167-217 ms, no gain.
-Rendering a list of the game's CSS effect classes hidden at startup did not help either; only
-drawing the real screen once did (33 ms at the first real open). So the player does two things:
+Rendering a list of the game's CSS effect classes at startup did not help either; only
+drawing the real screen once did (33 ms at the first real open; details below). So the player does two things:
 
 - **Faster compiles** (`GRAPHITE_FAST_SHADERS` in `app.rs`): the switch
   `--enable-features=SkiaGraphite:dawn_disable_d3d_shader_optimizations/true`, read in
@@ -1326,7 +1326,28 @@ their first open is 67 ms, mostly the game's own React render of the dialog (a s
 animation frame of 62-78 ms), as with v0.9.3 (50-117 ms).
 
 Log lines: `startup prepare declared=<bool> gpu-cache-cold=<bool> needed=<bool>` and, after a
-preparation, `startup prepare ended reason=<done|timeout> held_ms=<n> marker-written=<bool>`.
+preparation, `startup prepare ended reason=<done|timeout> held_ms=<n>` then
+`startup prepare marker-written=<bool>`.
+
+**Why the player cannot warm the shaders from the game's CSS (measured 2026-12-01/02, same
+NVIDIA machine, cold profile, 3 launches each).** A second windowless browser, created before
+the game's and drawing the 20 effects roves-cli extracted from the template's stylesheets
+(backdrop and filter blurs, shadows, blend modes, each plain, half transparent and as an
+animated composited layer, at the window's size and scale), ran in 0.7-1.8 s and left the
+first open at 83-133 ms (without it 100-133 ms). Bisecting the real dialog under the startup
+screen: only its blurred overlay 100-150 ms, only its content 33 ms. A Chromium trace
+(`--trace-startup` with `--trace-startup-format=json`, categories `gpu,skia,skia.gpu,
+disabled-by-default-skia.gpu,gpu.dawn`) shows the stall is a raster task waiting for Graphite
+pipelines compiled on first use: `TessellateStrokesRenderStep ... AnalyticClip` (stroked SVG
+icons inside a rounded `overflow` clip, in a 4x MSAA tile, 45-73 ms) and `BitmapTextRenderStep
+... AnalyticClip` (text in the same clip, 19-41 ms). A page of generic primitives (text,
+stroked and filled SVG, rounded rects, gradients, images) inside rounded clips covered most of
+them but not reliably (67-200 ms): a pipeline key holds more than its label (tiling, draw order,
+clip kind), so a page drawn from outside the game can only guess. The hidden browser was
+removed; the exact solution needs Skia's serialized pipeline keys
+(`ContextOptions::fPipelineCachingCallback`, `PrecompileContext::precompile`), which Chromium
+does not expose to embedders (see the custom CEF plan in `TODO.md`). About 70 ms of the first
+open is the game's own first React render of the dialog, which `prepare()` also warms.
 
 ## Pipeline
 
