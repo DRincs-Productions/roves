@@ -795,6 +795,47 @@ the release onto the template's menu, input, closing, the icon in Explorer and t
 save in the template, close, start again and load the save; start a second copy while the first
 runs (dialog "already running", exit 6, first copy unaffected).
 
+## Page dialogs (implemented 2026-12-02, not yet run in CI)
+
+`page_dialogs.rs`, shared by the three players. Game mode sets welding's `handle_dialogs`
+(`ROVES_PATCHES.md` change 4), so the game's JavaScript dialogs and file choosers reach the
+player instead of CEF's defaults. Before this, the windowless browser had no parent window and
+CEF cancelled every JavaScript dialog ("Default dialog implementation requires a parent window
+handle; canceling the JS dialog"): `alert` returned at once, `confirm` was false and `prompt`
+null.
+
+- `alert`, `confirm`, `prompt`, `beforeunload`: an SDL3 message box modal to the game window
+  (`SDL_ShowMessageBox`). The page's JavaScript is blocked until the answer, as in Chrome, so
+  the blocking box costs no game frame. `alert` has OK; `confirm` and `prompt` OK/Cancel;
+  `beforeunload` "Leave the game?" Leave/Stay. **Gap:** SDL's box has no text field, so an
+  accepted `prompt` returns its default text; a player-drawn box with a text field is the
+  follow-up.
+- `<input type=file>`, `showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`:
+  SDL3's asynchronous file dialogs, answered on a later loop turn. **Gap:** no type filters and
+  no start folder yet: sdl3-rs 0.20 frees both before SDL reads them (fixed upstream by
+  vhspace/sdl3-rs#488, released in 0.22; TODO).
+
+Log lines: `page dialog shown kind=<kind>`, `page dialog closed kind=<kind> accepted=<bool>
+answered=<bool>`, `page file dialog shown mode=<mode>`, `page file dialog closed files=<n>
+answered=<bool>` (the macOS and Linux players print the same with a `gate:` prefix). The
+message text and the chosen paths are not logged.
+
+Chromium comparison (f2700724f59f): Chrome draws these dialogs in its browser window
+(`components/javascript_dialogs/`, `ui/shell_dialogs/`); Roves has no browser UI, so it uses
+the platform's own boxes through SDL3, which also gives future console ports one place for
+their own UI. Library evaluation: SDL3 (already the player's window and input library) covers
+both; no new dependency.
+
+### Single game document: Chromium switches
+
+Game mode adds `game_rules::single_document_switches()` to CEF's command line (all players):
+`--disable-features=SpareRendererForSitePerProcess` (a renderer process kept warm for a
+cross-site navigation that never comes) and `--disable-back-forward-cache` (keeps the previous
+document after a full navigation, which the player blocks). The game's routes (History API,
+`#` fragments) are same-document navigations and use neither. Prerender needs no switch: CEF
+reports it unsupported. **To measure:** process count and RAM of a running game before and
+after (expected: one renderer process fewer), and startup time (the startup timeline).
+
 ## Host API (`/__roves/`, implemented 2026-11-25, not yet run in CI)
 
 Games call the player through `@drincs/roves-api` (`core`, `saves`, `steam`). The Servo shell served

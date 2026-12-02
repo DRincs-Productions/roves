@@ -12,6 +12,28 @@
 //! count, scan code in bits 16-23, state bits) matches no entry, so `KeyboardEvent.code`
 //! stays empty; a missing `0xE0` turns ArrowRight into Numpad6.
 
+/// Chromium switches of game mode for a single game document per window (all players).
+///
+/// The game is one document with internal routes (History API, `#` fragments): those are
+/// same-document navigations and use none of the machinery switched off here. Full
+/// navigations, popups and new windows are blocked by the player, so Chromium's preparation
+/// for them only costs memory:
+/// - `SpareRendererForSitePerProcess` (`content/public/common/content_features.cc` at
+///   f2700724f59f, read by `RenderProcessHostImpl::IsSpareProcessKeptAtAllTimes`): a renderer
+///   process kept warm for the next cross-site navigation, which never comes;
+/// - `--disable-back-forward-cache`: keeps the previous document alive after a full
+///   navigation, which never happens (CEF's Alloy style reports bfcache as supported).
+///
+/// Prerender needs no switch: CEF reports it unsupported (`IsPrerender2Supported`, CEF issue
+/// 3664). The feature list merges with CEF's own `--disable-features`
+/// (`ChromeMainDelegateCef::BasicStartupComplete`).
+pub(crate) fn single_document_switches() -> [(&'static str, Option<&'static str>); 2] {
+    [
+        ("disable-features", Some("SpareRendererForSitePerProcess")),
+        ("disable-back-forward-cache", None),
+    ]
+}
+
 /// Whether a main-frame URL stays on the game's loopback origin. `origin` has no trailing
 /// slash; `http://127.0.0.1:1234` must not match `http://127.0.0.1:12345/`, nor
 /// `http://127.0.0.1:1234@evil.example/`.

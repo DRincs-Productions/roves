@@ -344,6 +344,13 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         "enable-features".to_owned(),
         Some(GRAPHITE_FAST_SHADERS.to_owned()),
     ));
+    if options.game.is_some() {
+        for (name, value) in crate::game_rules::single_document_switches() {
+            config
+                .command_line_switches
+                .push((name.to_owned(), value.map(str::to_owned)));
+        }
+    }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -1278,6 +1285,8 @@ struct State {
     background: wgpu::Color,
     /// Game mode only: the startup/failure screen logo textures.
     splash: Option<Splash>,
+    /// The page's file choosers waiting on SDL3 (`page_dialogs.rs`).
+    file_dialogs: crate::page_dialogs::FileDialogs,
 }
 
 /// Game mode: the startup/failure screen textures, uploaded once (premultiplied
@@ -1597,6 +1606,10 @@ impl Probe {
                     main_frame_navigation_policy: self.server.as_ref().map(|server| {
                         Arc::new(main_frame_policy(&server.origin)) as MainFrameNavigationPolicy
                     }),
+                    // Game mode: the page's JavaScript dialogs and file choosers are shown by
+                    // the player (`page_dialogs.rs`); windowless CEF would cancel them. The
+                    // fixture keeps CEF's default, unchanged.
+                    handle_dialogs: game,
                     ..Default::default()
                 },
             },
@@ -1631,6 +1644,7 @@ impl Probe {
             resumed_import_at: None,
             background,
             splash,
+            file_dialogs: Default::default(),
         })
     }
 
@@ -2408,6 +2422,14 @@ impl Probe {
         let mut key_actions = Vec::new();
         let mut wheel_actions = Vec::new();
         let mut startup_failures = Vec::new();
+        for (id, paths) in s.file_dialogs.finished() {
+            let answered = s.producer.answer_file_dialog(id, paths.as_deref());
+            self.log.line(format_args!(
+                "page file dialog closed files={} answered={}",
+                paths.as_ref().map_or(0, Vec::len),
+                answered.is_ok()
+            ));
+        }
         for event in events {
             if let CefSurfaceEvent::Navigation(event) = event {
                 if let (Some(boot), Some(origin)) = (self.bootstrap.as_mut(), origin.as_deref())
@@ -2583,6 +2605,31 @@ impl Probe {
                     },
                     NavigationEvent::TitleChanged { title } => {
                         self.log.line(format_args!("title {title}"));
+                    },
+                    NavigationEvent::JsDialogRequested {
+                        id,
+                        kind,
+                        message,
+                        default_prompt,
+                        ..
+                    } => {
+                        self.log.line(format_args!("page dialog shown kind={kind:?}"));
+                        let (accepted, text) = crate::page_dialogs::show_js_dialog(
+                            &s.window,
+                            *kind,
+                            message,
+                            default_prompt,
+                        );
+                        let answered = s.producer.answer_js_dialog(*id, accepted, &text);
+                        self.log.line(format_args!(
+                            "page dialog closed kind={kind:?} accepted={accepted} answered={}",
+                            answered.is_ok()
+                        ));
+                    },
+                    NavigationEvent::FileDialogRequested { id, mode, .. } => {
+                        self.log
+                            .line(format_args!("page file dialog shown mode={mode:?}"));
+                        s.file_dialogs.open(&s.window, *id, *mode);
                     },
                     NavigationEvent::ContentProcessTerminated { status, .. } => {
                         self.log

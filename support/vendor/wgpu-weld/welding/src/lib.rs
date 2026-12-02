@@ -78,6 +78,8 @@ mod cursor;
 #[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
 mod devtools;
 #[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
+mod dialogs;
+#[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
 mod downloads;
 #[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
 mod ime;
@@ -124,6 +126,7 @@ pub use linux_cef::{LinuxCefConfig as PlatformCefConfig, LinuxCefProducer as Pla
 // ── Flat re-exports ───────────────────────────────────────────────────────────
 
 pub use auth::AuthId;
+pub use dialogs::{DialogId, FileDialogMode, JsDialogKind};
 pub use downloads::DownloadId;
 pub use error::WeldError;
 #[cfg(target_os = "linux")]

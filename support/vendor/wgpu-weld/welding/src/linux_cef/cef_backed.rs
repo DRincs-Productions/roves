@@ -262,6 +262,8 @@ cef::wrap_client! {
         permission_handler: cef::PermissionHandler,
         context_menu_handler: cef::ContextMenuHandler,
         find_handler: cef::FindHandler,
+        jsdialog_handler: cef::JsdialogHandler,
+        dialog_handler: cef::DialogHandler,
         scripts: Arc<crate::app::PendingScripts>,
         events: Arc<WebEventQueue>,
     }
@@ -297,6 +299,15 @@ cef::wrap_client! {
 
         fn find_handler(&self) -> Option<cef::FindHandler> {
             Some(self.find_handler.clone())
+        }
+
+        // Roves change: JavaScript dialogs and file choosers (crate::dialogs).
+        fn jsdialog_handler(&self) -> Option<cef::JsdialogHandler> {
+            Some(self.jsdialog_handler.clone())
+        }
+
+        fn dialog_handler(&self) -> Option<cef::DialogHandler> {
+            Some(self.dialog_handler.clone())
         }
 
         fn display_handler(&self) -> Option<cef::DisplayHandler> {
@@ -349,6 +360,8 @@ impl WeldClient {
         permission_handler: cef::PermissionHandler,
         context_menu_handler: cef::ContextMenuHandler,
         find_handler: cef::FindHandler,
+        jsdialog_handler: cef::JsdialogHandler,
+        dialog_handler: cef::DialogHandler,
         scripts: Arc<crate::app::PendingScripts>,
         events: Arc<WebEventQueue>,
     ) -> cef::Client {
@@ -362,6 +375,8 @@ impl WeldClient {
             permission_handler,
             context_menu_handler,
             find_handler,
+            jsdialog_handler,
+            dialog_handler,
             scripts,
             events,
         )

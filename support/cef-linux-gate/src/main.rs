@@ -72,6 +72,10 @@ mod mcp;
 #[allow(dead_code)]
 #[path = "../../cef-windows-player/src/mcp_rules.rs"]
 mod mcp_rules;
+/// The Windows player's JavaScript dialogs and file choosers through SDL3.
+#[cfg(target_os = "linux")]
+#[path = "../../cef-windows-player/src/page_dialogs.rs"]
+mod page_dialogs;
 /// The Windows player's page-marker registration over welding's DevTools channel.
 #[cfg(target_os = "linux")]
 #[path = "../../cef-windows-player/src/page_init.rs"]
@@ -517,6 +521,14 @@ mod gate {
             // validated on. Wayland is a documented gap, not a silent fallback.
             ("ozone-platform".to_owned(), Some("x11".to_owned())),
         ];
+        // Game mode: one game document per window (`game_rules::single_document_switches`).
+        if server.is_some() {
+            for (name, value) in crate::game_rules::single_document_switches() {
+                config
+                    .command_line_switches
+                    .push((name.to_owned(), value.map(str::to_owned)));
+            }
+        }
         // CEF first, SDL second (same order as the macOS gate).
         let runtime = match CefRuntime::initialize(config) {
             Ok(runtime) => runtime,

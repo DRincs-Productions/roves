@@ -13,6 +13,7 @@ use crate::{
     downloads::DownloadId,
     error::WeldError,
     native_frame::{HostWgpuContext, ImportedTexture},
+    dialogs::{DialogId, FileDialogMode, JsDialogKind},
     permissions::{PermissionId, PermissionKind},
 };
 
@@ -643,6 +644,13 @@ pub struct CefSurfaceConfig {
     /// reports the request and immediately denies it, which is what a browser
     /// does when a user dismisses the prompt.
     pub handle_permission_requests: bool,
+    /// Whether the host answers JavaScript dialogs and file choosers itself
+    /// (Roves change, see `crate::dialogs`).
+    ///
+    /// Off by default for the same reason: an unanswered dialog blocks the
+    /// page. Left off, CEF's default handling runs, which in windowless mode
+    /// cancels JavaScript dialogs (no parent window).
+    pub handle_dialogs: bool,
     /// Whether the host answers HTTP auth challenges itself.
     ///
     /// Off by default, and deliberately: CEF's auth callback can be answered
@@ -696,6 +704,7 @@ impl Default for CefSurfaceConfig {
             user_data_dir: None,
             devtools_protocol: false,
             handle_permission_requests: false,
+            handle_dialogs: false,
             handle_auth_challenges: false,
             download_dir: None,
             scale_factor: 1.0,
@@ -912,6 +921,31 @@ pub trait CefSurfaceProducer {
     fn cancel_auth(&mut self, _id: AuthId) -> Result<(), WeldError> {
         Err(WeldError::PlatformUnsupported(
             "auth challenges are not wired for this producer",
+        ))
+    }
+
+    /// Answer a JavaScript dialog (Roves change). `accepted` is OK (true) or
+    /// Cancel (false); `user_input` is the text of a `prompt`, ignored by the
+    /// other kinds.
+    fn answer_js_dialog(
+        &mut self,
+        _id: DialogId,
+        _accepted: bool,
+        _user_input: &str,
+    ) -> Result<(), WeldError> {
+        Err(WeldError::PlatformUnsupported(
+            "dialogs are not wired for this producer",
+        ))
+    }
+
+    /// Answer a file chooser (Roves change). `None` or an empty list cancels.
+    fn answer_file_dialog(
+        &mut self,
+        _id: DialogId,
+        _paths: Option<&[std::path::PathBuf]>,
+    ) -> Result<(), WeldError> {
+        Err(WeldError::PlatformUnsupported(
+            "dialogs are not wired for this producer",
         ))
     }
 
@@ -1570,6 +1604,34 @@ pub enum NavigationEvent {
         permissions: Vec<PermissionKind>,
         /// CEF's raw bitmask, for hosts that want to be exact.
         raw: u32,
+    },
+    /// The page opened `alert`, `confirm`, `prompt` or a `beforeunload`
+    /// confirmation (Roves change, see `crate::dialogs`). Only sent with
+    /// `CefSurfaceConfig::handle_dialogs` on; answer with
+    /// [`CefSurfaceProducer::answer_js_dialog`], quoting `id`. The page's
+    /// JavaScript is blocked until then.
+    JsDialogRequested {
+        id: DialogId,
+        kind: JsDialogKind,
+        /// The origin of the page, e.g. `http://127.0.0.1:1234/`. Empty for
+        /// `beforeunload`.
+        origin: String,
+        message: String,
+        /// The initial text of a `prompt`.
+        default_prompt: String,
+    },
+    /// The page opened a file chooser (Roves change, see `crate::dialogs`).
+    /// Only sent with `CefSurfaceConfig::handle_dialogs` on; answer with
+    /// [`CefSurfaceProducer::answer_file_dialog`], quoting `id`.
+    FileDialogRequested {
+        id: DialogId,
+        mode: FileDialogMode,
+        title: String,
+        /// Suggested file name or folder, may be empty.
+        default_path: String,
+        /// The page's `accept` values: MIME types (`image/*`) or extensions
+        /// (`.png`).
+        accept_filters: Vec<String>,
     },
     /// A server or proxy demanded credentials.
     ///

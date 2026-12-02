@@ -79,6 +79,7 @@ pub(crate) fn drive(
     let dump = std::env::var_os("ROVES_GATE_FRAME_DUMP").map(PathBuf::from);
     let size = gpu.size();
     let mut session = Session::new(origin, mcp)?;
+    let file_dialogs = crate::page_dialogs::FileDialogs::default();
     let url = session.initial_url();
     let mut scale = window.display_scale();
     let config = MacosCefConfig {
@@ -94,6 +95,9 @@ pub(crate) fn drive(
             main_frame_navigation_policy: Some(
                 Arc::new(main_frame_policy(origin)) as MainFrameNavigationPolicy
             ),
+            // The page's JavaScript dialogs and file choosers, shown through SDL3
+            // (`page_dialogs.rs`); windowless CEF would cancel them.
+            handle_dialogs: true,
             ..Default::default()
         },
     };
@@ -199,6 +203,14 @@ pub(crate) fn drive(
         runtime.do_message_loop_work();
         crate::player_steam::run_callbacks(steam);
         session.devtools_step(&mut producer);
+        for (id, paths) in file_dialogs.finished() {
+            let answered = producer.answer_file_dialog(id, paths.as_deref());
+            println!(
+                "gate: page file dialog closed files={} answered={}",
+                paths.as_ref().map_or(0, Vec::len),
+                answered.is_ok()
+            );
+        }
         while let Some(event) = producer.poll_web_event() {
             let CefSurfaceEvent::Navigation(event) = event else {
                 continue;
@@ -303,6 +315,30 @@ pub(crate) fn drive(
                         open::that_detached
                     )
                 ),
+                NavigationEvent::JsDialogRequested {
+                    id,
+                    kind,
+                    message,
+                    default_prompt,
+                    ..
+                } => {
+                    println!("gate: page dialog shown kind={kind:?}");
+                    let (accepted, text) = crate::page_dialogs::show_js_dialog(
+                        window,
+                        kind,
+                        &message,
+                        &default_prompt,
+                    );
+                    let answered = producer.answer_js_dialog(id, accepted, &text);
+                    println!(
+                        "gate: page dialog closed kind={kind:?} accepted={accepted} answered={}",
+                        answered.is_ok()
+                    );
+                },
+                NavigationEvent::FileDialogRequested { id, mode, .. } => {
+                    println!("gate: page file dialog shown mode={mode:?}");
+                    file_dialogs.open(window, id, mode);
+                },
                 NavigationEvent::ContentProcessTerminated {
                     status,
                     error_code,

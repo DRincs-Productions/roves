@@ -141,6 +141,42 @@ Tests: the Roves Linux gate CI (every packaged launch creates its browser this w
 Upstream: belongs with the issue for the Linux backend; removal once upstream waits for
 initialization.
 
+### 4. JavaScript dialogs and file choosers answered by the host
+
+Problem: welding sets no `CefJSDialogHandler` or `CefDialogHandler`. A windowless browser has
+no parent window, so CEF's default JavaScript dialogs cannot run:
+`CefJavaScriptDialogManager::CanUseChromeDialogs` (CEF 154,
+`libcef/browser/javascript_dialog_manager.cc`) logs "Default dialog implementation requires a
+parent window handle; canceling the JS dialog", and the page sees `alert` return at once,
+`confirm` false and `prompt` null. File choosers have no owner window either.
+
+Change:
+
+- `welding/src/dialogs.rs` (new): `DialogId`, `JsDialogKind`, `FileDialogMode` (re-exported
+  from `lib.rs`), the pending-callback store, and the two CEF handlers shared by the three
+  backends (`handlers::WeldJsDialogHandler`: `on_jsdialog`, `on_before_unload_dialog`,
+  `on_reset_dialog_state`; `handlers::WeldDialogHandler`: `on_file_dialog`) with the answer
+  helpers.
+- `surface.rs`: `CefSurfaceConfig::handle_dialogs` (default `false`: CEF's default handling,
+  i.e. upstream behaviour), `NavigationEvent::JsDialogRequested { id, kind, origin, message,
+  default_prompt }` and `FileDialogRequested { id, mode, title, default_path, accept_filters
+  }`, and `CefSurfaceProducer::answer_js_dialog(id, accepted, user_input)` /
+  `answer_file_dialog(id, paths)` (default: unsupported).
+- `{windows,macos,linux}_cef/{mod.rs,cef_backed.rs}`: the client returns both handlers; the
+  producer owns the store and implements the two answer methods.
+
+With `handle_dialogs` on, each dialog is reported and its callback held (CEF documents both
+callbacks as answerable later) until the host answers; an unanswered JavaScript dialog keeps
+the page's JavaScript blocked, which is why the flag is opt-in, like permissions and auth.
+Roves shows them with SDL3 (`support/cef-windows-player/src/page_dialogs.rs`).
+
+References: CEF 154 `cef_jsdialog_handler_t`, `cef_dialog_handler_t`, as generated in `cef`
+154.5.0 (`ImplJsdialogHandler`, `ImplDialogHandler`, `JsdialogCallback::cont`,
+`FileDialogCallback::cont`/`cancel`).
+
+Regression tests: `welding/src/dialogs.rs` unit tests (ids, opt-in); end to end the Roves
+player CI (not yet automated: a dialog needs a click on an SDL message box).
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:
@@ -199,5 +235,6 @@ when an upstream release implements both the `OnPaint` fallback (equivalent beha
 `prefer_accelerated = false` gives software frames through `acquire_frame`), with the WARP and
 lavapipe CI gates passing against it, and a main-frame navigation veto equivalent to change 2
 (the players' `main_frame_policy` adapted to its API), with the macOS/Linux player-fixture
-external-link checks passing. Until then re-check upstream at each welding bump; any
+external-link checks passing, and host-answered JavaScript and file dialogs equivalent to
+change 4. Until then re-check upstream at each welding bump; any
 other welding update must be merged into this copy by hand and recorded here.

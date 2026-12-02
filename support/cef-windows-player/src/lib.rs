@@ -21,6 +21,8 @@ mod mcp;
 #[cfg(windows)]
 mod mcp_rules;
 #[cfg(windows)]
+mod page_dialogs;
+#[cfg(windows)]
 mod page_init;
 #[cfg(windows)]
 mod splash;

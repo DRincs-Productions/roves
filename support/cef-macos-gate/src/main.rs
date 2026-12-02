@@ -61,6 +61,10 @@ mod mcp;
 #[allow(dead_code)]
 #[path = "../../cef-windows-player/src/mcp_rules.rs"]
 mod mcp_rules;
+/// The Windows player's JavaScript dialogs and file choosers through SDL3.
+#[cfg(target_os = "macos")]
+#[path = "../../cef-windows-player/src/page_dialogs.rs"]
+mod page_dialogs;
 /// The Windows player's page-marker registration over welding's DevTools channel.
 #[cfg(target_os = "macos")]
 #[path = "../../cef-windows-player/src/page_init.rs"]
@@ -414,6 +418,14 @@ mod gate {
         config
             .command_line_switches
             .push(("use-mock-keychain".to_owned(), None));
+        // Game mode: one game document per window (`game_rules::single_document_switches`).
+        if server.is_some() {
+            for (name, value) in crate::game_rules::single_document_switches() {
+                config
+                    .command_line_switches
+                    .push((name.to_owned(), value.map(str::to_owned)));
+            }
+        }
         // CEF first, SDL second: the order of wgpu-weld's macOS demo (CEF, then the windowing
         // library that creates NSApp).
         let runtime = match CefRuntime::initialize(config) {

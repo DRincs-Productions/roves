@@ -34,6 +34,8 @@ What the player adds around the page:
 - the game is served from a private loopback origin, so saves (`localStorage`, IndexedDB)
   persist between launches;
 - a native startup screen until the game has painted its first frame;
+- the page's `alert`/`confirm`/`prompt` and file choosers shown as system dialogs (after
+  v0.9.3; see the [player docs](https://github.com/DRincs-Productions/roves-wiki));
 - the project icon on the window, the executable (`play.exe`) and the macOS app;
 - a host API for the page (`@drincs/roves-api`: `core`, `saves`, `steam`).
 
