@@ -4,6 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/DRincs-Productions/roves/releases/latest"><img src="https://img.shields.io/github/v/release/DRincs-Productions/roves?label=Roves" alt="Latest stable Roves release"></a>
+  <a href="https://github.com/DRincs-Productions/roves-packmaster/releases/latest"><img src="https://img.shields.io/github/v/release/DRincs-Productions/roves-packmaster?label=Packmaster" alt="Latest stable Roves Packmaster release"></a>
+  <a href="https://github.com/DRincs-Productions/roves-action/releases/latest"><img src="https://img.shields.io/github/v/release/DRincs-Productions/roves-action?label=Action" alt="Latest stable Roves Action release"></a>
   <a href="https://www.npmjs.com/package/@drincs/roves-cli"><img src="https://img.shields.io/npm/v/@drincs/roves-cli?label=CLI" alt="@drincs/roves-cli version on npm"></a>
   <a href="https://discord.gg/E95FZWakzp" target="_blank" rel="noopener noreferrer nofollow"><img src="https://img.shields.io/discord/1263071210011496501?color=7289da&label=discord" alt="Discord"></a>
 </p>
