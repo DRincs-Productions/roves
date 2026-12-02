@@ -35,6 +35,10 @@ page is broken or busy.
 - **What is on screen**: one `screenshot` with a small `max_width` (320-640) or
   `page_snapshot` for DOM text and controls. The `roves-playtest` skill covers these tools,
   HTML/CSS inspection and the PixiJS scene in depth.
+- **Slowness, high memory, a crashed or busy process**: `get_processes` lists Chromium's
+  processes (browser, GPU, renderers, utilities, workers) with CPU, memory and GPU memory, as
+  Chrome's task manager does. CPU is `null` on the first call: call it twice a few seconds
+  apart and compare.
 
 Bridge errors and what they mean:
 

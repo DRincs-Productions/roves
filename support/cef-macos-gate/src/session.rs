@@ -465,6 +465,11 @@ impl Session {
                     let events = crate::mcp::key_events(window.id(), key);
                     self.mcp_input(producer, window, &events)
                 },
+                Call::Processes => {
+                    crate::processes::request(move |result| reply.send(result));
+                    println!("gate: mcp call method={method} queued=true");
+                    continue;
+                },
                 Call::TypeText(text) => {
                     let events = [crate::mcp::text_event(window.id(), text)];
                     self.mcp_input(producer, window, &events)

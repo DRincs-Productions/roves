@@ -65,6 +65,10 @@ mod mcp_rules;
 #[cfg(target_os = "macos")]
 #[path = "../../cef-windows-player/src/page_dialogs.rs"]
 mod page_dialogs;
+/// MCP `processes`: CEF's task manager on the UI thread.
+#[cfg(target_os = "macos")]
+#[path = "../../cef-windows-player/src/processes.rs"]
+mod processes;
 /// The Windows player's page-marker registration over welding's DevTools channel.
 #[cfg(target_os = "macos")]
 #[path = "../../cef-windows-player/src/page_init.rs"]

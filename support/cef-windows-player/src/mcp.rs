@@ -24,7 +24,8 @@
 //! document, registered together with the host marker `window.__ROVES__` by `page_init.rs`
 //! before the game URL loads (every game-mode launch has that registration; the bridge only
 //! adds its marker to the script). Page domain events are drained and dropped; CEF keeps its
-//! own JavaScript dialog handling, so dialogs are not delegated to the bridge.
+//! own JavaScript dialogs out of the bridge: the player shows them as SDL message boxes
+//! (`page_dialogs.rs`), and while one is open the main loop, and so the bridge, waits for it.
 //!
 //! Requests are newline-delimited JSON `{"method": ..., "params": {...}}`, handled on the
 //! main loop of each player: `state` (host-side state, built by the player), `evaluate` (CDP
@@ -33,6 +34,8 @@
 //! (CDP `Page.captureScreenshot` on the same channel, the way welding's own snapshot reads a
 //! windowless browser: JPEG/WebP/PNG of the viewport or a region, scaled to a maximum width
 //! through the clip's `scale`), and
+//! `processes` (Chromium's task manager through CEF's `CefTaskManager`, read on CEF's UI
+//! thread: `processes.rs`), and
 //! `click`/`press_key`/`type_text`, which go through the players' ordinary SDL -> welding
 //! input translation (`input.rs`, [`click_events`], [`key_events`], [`forward`]). Replies
 //! are one JSON line, `{"value": ...}` or `{"error": "..."}`.
@@ -128,6 +131,8 @@ pub(crate) enum Call {
     Click { x: f64, y: f64 },
     PressKey(McpKey),
     TypeText(String),
+    /// Chromium's processes with CPU and memory (`processes.rs`).
+    Processes,
 }
 
 impl Call {
@@ -139,6 +144,7 @@ impl Call {
             Call::Click { .. } => "click",
             Call::PressKey(_) => "press_key",
             Call::TypeText(_) => "type_text",
+            Call::Processes => "processes",
         }
     }
 }
@@ -487,6 +493,7 @@ fn parse(line: &str) -> Result<Call, String> {
     };
     Ok(match method {
         "state" => Call::State,
+        "processes" => Call::Processes,
         "evaluate" => {
             let expression = string("expression")?;
             if expression.is_empty() || expression.len() > MAX_EXPRESSION {

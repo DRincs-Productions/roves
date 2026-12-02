@@ -25,6 +25,8 @@ mod page_dialogs;
 #[cfg(windows)]
 mod page_init;
 #[cfg(windows)]
+mod processes;
+#[cfg(windows)]
 mod splash;
 #[cfg(windows)]
 mod stall;

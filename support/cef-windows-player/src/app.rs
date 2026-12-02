@@ -3367,6 +3367,12 @@ impl Probe {
                     let window_id = self.state.as_ref().map_or(0, |s| s.window.id());
                     self.mcp_input(&[crate::mcp::text_event(window_id, text)])
                 },
+                Call::Processes => {
+                    crate::processes::request(move |result| reply.send(result));
+                    self.log
+                        .line(format_args!("mcp call method={method} queued=true"));
+                    continue;
+                },
             };
             self.log.line(format_args!(
                 "mcp call method={method} ok={}",

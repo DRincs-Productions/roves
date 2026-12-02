@@ -33,7 +33,7 @@ the game running; closing the game removes its session record.
 
 ## Tools
 
-`get_state`, `evaluate_script`, `click`, `press_key`, `type_text`, `screenshot`, `watch`,
+`get_state`, `get_processes`, `evaluate_script`, `click`, `press_key`, `type_text`, `screenshot`, `watch`,
 `page_snapshot`, `inspect_element`, `pixi_scene`. Coordinates are window points: CSS pixels
 of the page at zoom 1, origin top-left. `press_key` takes ArrowLeft/Right/Up/Down, Enter,
 Escape, Space, Tab, Backspace, Delete, Home, End, PageUp, PageDown.
