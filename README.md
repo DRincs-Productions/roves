@@ -1,6 +1,6 @@
 # Roves - Cross-Platform Shell for Web Games
 
-<!-- Add the cover here once it has a public URL. -->
+![roves-cover](https://github.com/user-attachments/assets/916dde8c-2e8f-40ac-89d2-bb955d4d5a49)
 
 <p align="center">
   <a href="https://github.com/DRincs-Productions/roves/releases/latest"><img src="https://img.shields.io/github/v/release/DRincs-Productions/roves?label=Roves" alt="Latest stable Roves release"></a>
