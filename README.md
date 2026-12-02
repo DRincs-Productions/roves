@@ -8,6 +8,15 @@ browser tab. Game developers never compile anything: they package their build wi
 [Roves Packmaster](https://github.com/DRincs-Productions/roves-packmaster), and the
 [Roves wiki](https://github.com/DRincs-Productions/roves-wiki) explains every step.
 
+Packmaster contributors can run `bun run dev` in the Packmaster checkout to preview
+its interface with a demo game and mod. The toolbar switches between light and dark themes,
+both with angular controls, including the platform selectors, and illuminated outlines around
+the game picker and release panels.
+Packmaster uses TanStack Router for navigation and short screen transitions.
+The Packmaster information menu shows the shell version and downloaded packages.
+The Mods & DLC screen opens each add-on in its own workspace and explains which game folder each action needs.
+See the [Packmaster development guide](https://github.com/DRincs-Productions/roves-packmaster#development).
+
 This repository holds the desktop **player** that those tools download, its CI and release
 pipeline, and the agent skills.
 
