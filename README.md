@@ -14,6 +14,10 @@ SDL3 for windows and input and wgpu to present frames on the GPU. The desktop sh
 tuned for games and runs your JavaScript in Chromium's V8 with familiar web APIs such as
 Canvas, WebGL, and Web Audio.
 
+Roves provides prebuilt desktop shells, so you can package your game without installing a
+Rust or C toolchain. Your game can access native Roves features from JavaScript or TypeScript
+through [`@drincs/roves-api`](https://github.com/DRincs-Productions/roves-api).
+
 ## Integrations
 
 Package and distribute your game with the Packmaster desktop GUI, the Roves CLI, or
@@ -22,18 +26,71 @@ GitHub Actions.
 - [**`roves` CLI**](https://github.com/DRincs-Productions/roves-cli): the reference packager (`npm i -g @drincs/roves-cli`).
 - [**Roves Packmaster**](https://github.com/DRincs-Productions/roves-packmaster): a desktop GUI over the same packaging options.
 - [**GitHub Action**](https://github.com/DRincs-Productions/roves-action): packages the game in CI.
-- [**`@drincs/roves-api`**](https://github.com/DRincs-Productions/roves-api) (optional): JavaScript API for the player's native features.
 
-## Links
+## Desktop
 
-- **Documentation:** [roves.pixi-vn.com/docs](https://roves.pixi-vn.com/docs)
-- **Downloads:** [Releases](https://github.com/DRincs-Productions/roves/releases)
-- **Architecture:** [Windows player](support/cef-windows-player/README.md) (shared modules),
-  [macOS](support/cef-macos-gate/README.md), [Linux](support/cef-linux-gate/README.md)
-- **Development:** [`AGENTS.md`](AGENTS.md), [`TODO.md`](TODO.md) and [agent skills](skills/categories.json).
-  Install the skills with `npx skills add DRincs-Productions/roves`.
+The same web build runs in the same Chromium engine on Windows, macOS, and Linux.
+Each platform has its own native launcher and uses wgpu to present frames through
+its graphics backend.
 
-## License
+| Platform | What to launch | Graphics backend |
+| --- | --- | --- |
+| Windows (x64) | `play.exe` in the extracted game folder | Direct3D 12 |
+| macOS (arm64) | `<Game>.app` in Finder. Its executable is in `Contents/MacOS/` | Metal |
+| Linux (x64) | The game executable in the extracted game folder | Vulkan |
 
-[Mozilla Public License 2.0](LICENSE). Each package includes the licenses of its
-bundled third-party components.
+## Mobile (experimental)
+
+On mobile, Roves uses the system WebView instead of bundling CEF. This keeps the app
+package smaller and lets the device handle graphics acceleration through its native
+rendering stack.
+
+| Platform | System WebView | Graphics stack |
+| --- | --- | --- |
+| Android | Android WebView (Chromium) | Android HWUI, with the GPU backend managed by the system |
+| iOS | WKWebView (WebKit) | WebKit rendering and compositing, with the GPU backend managed by iOS |
+
+## Console (in development)
+
+Console support is in the feasibility stage. The goal is to reuse the web game build
+with a console-compatible runtime. Each target needs its own SDK integration, support
+for the game's web APIs, and validation of graphics, input, and performance on real
+hardware. Console builds are not available yet.
+
+## MCP
+
+Enable the optional MCP bridge to let an AI agent playtest your Roves game locally.
+Like a browser automation tool, it can see the game through screenshots, inspect its
+interface, and interact directly by clicking, pressing keys, and typing. MCP is for
+development builds. See the [AI playtesting guide](https://roves.pixi-vn.com/docs/mcp-diagnostics).
+
+## Agent Skills
+
+Roves provides [Agent Skills](skills/categories.json) that teach AI coding assistants
+how to package, extend, and playtest a Roves game.
+
+**Codex**
+
+```sh
+npx skills@latest add DRincs-Productions/roves --skill '*' --agent codex -g -y
+```
+
+**Claude Code**
+
+```sh
+npx skills@latest add DRincs-Productions/roves --skill '*' --agent claude-code -g -y
+```
+
+**Other agents (Universal)**
+
+```sh
+npx skills@latest add DRincs-Productions/roves --skill '*' --agent universal -g -y
+```
+
+| Skill | What it covers |
+| --- | --- |
+| [`roves`](skills/core/SKILL.md) | Package a web game with the Roves CLI. |
+| [`roves-mods`](skills/mods/SKILL.md) | Create, test, and ship mods and DLC. |
+| [`roves-github-action`](skills/github-action/SKILL.md) | Build and publish game packages with GitHub Actions. |
+| [`roves-playtest`](skills/playtest/SKILL.md) | Play and inspect a running game through MCP. |
+| [`roves-diagnostics`](skills/diagnostics/SKILL.md) | Diagnose startup, input, and performance issues. |
