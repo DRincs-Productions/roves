@@ -84,6 +84,12 @@ Like a browser automation tool, it can see the game through screenshots, inspect
 interface, and interact directly by clicking, pressing keys, and typing. MCP is for
 development builds. See the [AI playtesting guide](https://roves.pixi-vn.com/docs/mcp-diagnostics).
 
+## DLC & Mods
+
+Roves lets you create community mods and official DLC for your game. Use the Roves CLI
+or Packmaster to scaffold, test, and package add-ons. Mods can add or override game content,
+and you can bundle official DLC with your game. See the [DLC and mods guide](https://roves.pixi-vn.com/docs/integrations/mods-dlc).
+
 ## Agent Skills
 
 Roves provides [Agent Skills](skills/categories.json) that teach AI coding assistants
