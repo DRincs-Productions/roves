@@ -62,6 +62,21 @@ with a console-compatible runtime. Each target needs its own SDK integration, su
 for the game's web APIs, and validation of graphics, input, and performance on real
 hardware. Console builds are not available yet.
 
+## Game Stores
+
+Use [`@drincs/roves-api`](https://github.com/DRincs-Productions/roves-api) from JavaScript or
+TypeScript to access game services. Its shared achievements API lets your game check
+availability, unlock achievements, and read their status through the same interface.
+Steam is the current backend. The Steam integration also exposes platform-specific features
+such as stats and the overlay.
+
+| Store | Integration status | Native library or SDK |
+| --- | --- | --- |
+| Steam | Supported in Steam-enabled desktop builds | Steamworks SDK via the Rust crate `steamworks` (steamworks-rs) |
+| Google Play | Play Games Services planned | Official Android SDK in Kotlin planned |
+| App Store | Game Center planned | Apple GameKit in Swift planned |
+| Epic Games Store | Epic Online Services integration planned | Official EOS SDK under evaluation for Rust FFI. No wrapper selected. |
+
 ## MCP
 
 Enable the optional MCP bridge to let an AI agent playtest your Roves game locally.
