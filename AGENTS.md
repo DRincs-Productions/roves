@@ -354,8 +354,9 @@ depends on whether a game developer using the GUI would plausibly want to contro
 
 Commit messages and component READMEs (above) record *what changed and why*, for maintainers.
 That's a different audience from *someone using Roves right now* — a game developer bundling
-their game, or a player hitting a problem — who reads [`README.md`](./README.md) and the
-[`roves-wiki`](https://github.com/DRincs-Productions/roves-wiki) docs site instead.
+their game, or a player hitting a problem — who reads the
+[`roves-wiki`](https://github.com/DRincs-Productions/roves-wiki) docs site, reached through the
+concise root [`README.md`](./README.md).
 
 **This isn't scoped to "new user-facing features" alone — read it as "for anything."** A new
 packaging option or package output is the clearest case, but the same same-turn obligation
@@ -370,14 +371,18 @@ missing one, since it reads as current and misleads whoever trusts it.
 
 **In the same turn as the change:**
 
-1. Add at least a brief mention to `README.md` — even one sentence and a link out is enough;
-   it doesn't need to duplicate the wiki's full explanation, just enough that someone skimming
-   the README doesn't miss that the feature exists.
-2. Add or update the matching page (or section of an existing page) under `roves-wiki`'s
-   `content/docs/` — this is where the real explanation, rationale, and worked examples live.
-   `roves-wiki` is a sibling checkout (see the `roves-action` section above for what "sibling
-   checkout present" means in practice) — same rule applies: if it isn't present, say so
-   explicitly rather than silently skipping this.
+1. Add or update the matching page (or section of an existing page) under `roves-wiki`'s
+   `content/docs/` — this is where the real explanation, rationale, and worked examples live,
+   and it is always required. `roves-wiki` is a sibling checkout (see the `roves-action`
+   section above for what "sibling checkout present" means in practice) — same rule applies:
+   if it isn't present, say so explicitly rather than silently skipping this.
+2. Update the root `README.md` only when the change is a **major user-facing change** that
+   alters what the README states: the product description, the supported platforms, a major
+   integration (the CLI, Packmaster, roves-action, the optional `@drincs/roves-api`), the
+   release assets, or the links it points to. The root README is a concise front door — product
+   intro, the major integrations, and links to the wiki, releases, architecture (the player
+   READMEs), development/skills and the license. Do not add per-feature sections or details
+   there; they belong in the wiki and in the component README.
 
 Do this unprompted — don't wait to be asked, and don't treat a good commit message as
 covering this too. A change that's only documented in git history is invisible to everyone
