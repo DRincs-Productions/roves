@@ -73,6 +73,10 @@ jobs:
     # rustc and nested cargo spawned by the bundle binary (cef::build_util) uses 1.99.1.
     env:
       RUSTUP_TOOLCHAIN: 1.99.1
+      # Test branch only (cef-fork-test): build and gate the player against a package of the
+      # Roves CEF fork (DRincs-Productions/cef pre-release tag) instead of the official CEF 154
+      # that cef-dll-sys downloads. Empty means the official CEF.
+      ROVES_CEF_PACKAGE_TAG: roves-package-chrome-7
       # Single opt-in for the MCP-enabled development package (packaged MCP smoke + upload),
       # used by both steps below. Three sources: the manual input enable-mcp=true
       # (workflow_dispatch, default false), a release.yml call (workflow_call input
@@ -106,6 +110,27 @@ jobs:
           "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'cef-win-target')" >> $env:GITHUB_ENV
           # CEF 154 distribution, kept apart from the stage-1 probe's CEF 156.
           "CEF_PATH=$(Join-Path $env:RUNNER_TEMP 'cef154')" >> $env:GITHUB_ENV
+      # The fork package is laid out for cef-rs (cef_windows_x86_64/ with archive.json), so
+      # CEF_PATH points straight at it and cef-dll-sys uses it as is; its bootstrap.exe becomes
+      # play.exe, matching its libcef.dll.
+      - name: use the Roves CEF fork package
+        if: env.ROVES_CEF_PACKAGE_TAG != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'cef-roves'
+          gh release download $env:ROVES_CEF_PACKAGE_TAG --repo DRincs-Productions/cef --pattern '*.zip' --pattern 'SHA256SUMS.txt' --dir $dir
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::cannot download $env:ROVES_CEF_PACKAGE_TAG"; exit 1 }
+          $zip = Get-ChildItem -LiteralPath $dir -Filter '*.zip' | Select-Object -First 1
+          $expected = ((Get-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt') | Select-Object -First 1) -split '\s+')[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash
+          if ($expected -ne $actual) { Write-Output "::error::$($zip.Name) sha256 $actual, expected $expected"; exit 1 }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir
+          $cef = Join-Path $dir 'cef_windows_x86_64'
+          $name = (Get-Content -Raw -LiteralPath (Join-Path $cef 'archive.json') | ConvertFrom-Json).name
+          "CEF_PATH=$cef" >> $env:GITHUB_ENV
+          Write-Output "::notice::CEF from $env:ROVES_CEF_PACKAGE_TAG: $name ($($zip.Name), sha256 $actual)"
       - name: restore cargo and CEF cache
         id: cache
         uses: actions/cache/restore@v4
