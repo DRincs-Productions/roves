@@ -70,6 +70,42 @@ pub struct HostConfig {
     /// The `mods` module (`server::mods::Mods`, README "Mods and DLC"); `None` answers "not
     /// supported" with an empty list.
     pub mods: Option<Arc<dyn Module>>,
+    /// First-launch preparation (README "First-launch preparation"); `None` answers "not
+    /// needed".
+    pub prepare: Option<Arc<Prepare>>,
+}
+
+/// First-launch preparation: on a launch with a cold GPU cache, a game that declares
+/// `"prepare": true` in `roves-game.json` draws its heavy screens once under the startup
+/// screen, so the GPU pipelines they need are compiled before the player sees them.
+/// `core/prepare_needed` tells the page whether to do it; `core/prepared` ends it.
+#[derive(Debug, Default)]
+pub struct Prepare {
+    needed: bool,
+    done: std::sync::atomic::AtomicBool,
+}
+
+impl Prepare {
+    pub fn new(needed: bool) -> Self {
+        Self {
+            needed,
+            done: Default::default(),
+        }
+    }
+
+    /// This launch prepares (declared by the game and the GPU caches are cold).
+    pub fn needed(&self) -> bool {
+        self.needed
+    }
+
+    /// The startup screen waits for `core/prepared` (bounded by the player).
+    pub fn holding(&self) -> bool {
+        self.needed && !self.done.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn finish(&self) {
+        self.done.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Set by `core/relaunch`; the player's entry point starts the game again after the browser
@@ -145,6 +181,7 @@ impl HostApi {
             Arc::new(Core {
                 engine_version: config.engine_version,
                 request_exit: config.request_exit,
+                prepare: config.prepare,
             }),
         );
         modules.insert("saves", Arc::new(saves));
@@ -299,12 +336,23 @@ fn refused(status: StatusCode, reason: &'static str) -> Response {
 struct Core {
     engine_version: String,
     request_exit: Arc<dyn Fn(&'static str) + Send + Sync>,
+    prepare: Option<Arc<Prepare>>,
 }
 
 impl Module for Core {
     fn call(&self, cmd: &str, call: &Call<'_>) -> Reply {
         match cmd {
             "is_available" => Reply::Json(Value::Bool(true)),
+            "prepare_needed" => Reply::Json(Value::Bool(
+                self.prepare.as_deref().is_some_and(Prepare::holding),
+            )),
+            "prepared" if call.post() => {
+                if let Some(prepare) = self.prepare.as_deref() {
+                    prepare.finish();
+                }
+                Reply::Json(Value::Bool(true))
+            },
+            "prepared" => Reply::Error(StatusCode::METHOD_NOT_ALLOWED, "POST only"),
             "system_info" => Reply::Json(system_info(&self.engine_version)),
             // `clear_content_cache`: the CEF players serve the game straight from the package
             // (no extraction cache exists) and every loopback response is revalidated
@@ -1040,6 +1088,7 @@ mod tests {
         let core = Core {
             engine_version: "test-engine".into(),
             request_exit: Arc::new(move |_| flag.store(true, Ordering::SeqCst)),
+            prepare: None,
         };
         let Reply::Json(info) = call(&core, Method::GET, "system_info", None, b"") else {
             panic!("system_info");
@@ -1057,6 +1106,47 @@ mod tests {
             Reply::Json(json!(true))
         );
         assert!(asked.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn prepare_commands() {
+        let core = |prepare: Option<Arc<Prepare>>| Core {
+            engine_version: "test-engine".into(),
+            request_exit: Arc::new(|_| {}),
+            prepare,
+        };
+        // No preparation (other players, warm cache, or a game that does not declare it).
+        for prepare in [None, Some(Arc::new(Prepare::new(false)))] {
+            let core = core(prepare);
+            assert_eq!(
+                call(&core, Method::POST, "prepare_needed", None, b""),
+                Reply::Json(json!(false))
+            );
+            assert_eq!(
+                call(&core, Method::POST, "prepared", None, b""),
+                Reply::Json(json!(true))
+            );
+        }
+        let prepare = Arc::new(Prepare::new(true));
+        let core = core(Some(prepare.clone()));
+        assert_eq!(
+            call(&core, Method::POST, "prepare_needed", None, b""),
+            Reply::Json(json!(true))
+        );
+        assert_eq!(
+            call(&core, Method::GET, "prepared", None, b""),
+            Reply::Error(StatusCode::METHOD_NOT_ALLOWED, "POST only")
+        );
+        assert!(prepare.holding());
+        assert_eq!(
+            call(&core, Method::POST, "prepared", None, b""),
+            Reply::Json(json!(true))
+        );
+        assert!(!prepare.holding());
+        assert_eq!(
+            call(&core, Method::POST, "prepare_needed", None, b""),
+            Reply::Json(json!(false))
+        );
     }
 
     /// A recording stand-in for the player's Steamworks client.
@@ -1259,6 +1349,7 @@ mod tests {
             }),
             steam: None,
             mods: None,
+            prepare: None,
         });
         assert!(status.is_ok());
         let router = api.router(ORIGIN);

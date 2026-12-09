@@ -18,12 +18,13 @@ use crate::game::{Console, GameOptions, Input, Server};
 use crate::game_rules::{
     ClickAction, ClickInput, ClickTest, CycleAction, FORCE_CPU_PAINT_ENV, KeyAction, KeyInput,
     KeyTest, Milestone, MinimizeCycle, PLAYER_CEF_DIR, PLAYER_GAME_DIR, PLAYER_LOCK_FILE,
-    PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PaintPath, Startup, StartupFailure, StartupGate,
-    Suspension, TEST_CLICK_MOUSE_ID, TEST_CLICK_POINT, TEST_KEY_KEYBOARD_ID, TEST_MINIMIZE_HOLD,
-    TEST_WHEEL_LINES, TEST_WHEEL_MOUSE_ID, TestKey, WheelAction, WheelInput, WheelMarker,
-    WheelTest, is_click_marker, key_marker, load_status_ok, on_origin, origin_port, paint_path,
-    parse_origin_port, parse_test_key_delay, parse_test_wheel_delay, player_profile_name,
-    splash_indicator, splash_layout, suspension_change, wheel_marker,
+    PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PREPARE_HOLD_CAP, PREPARE_MARKER_FILE, PaintPath,
+    Startup, StartupFailure, StartupGate, Suspension, TEST_CLICK_MOUSE_ID, TEST_CLICK_POINT,
+    TEST_KEY_KEYBOARD_ID, TEST_MINIMIZE_HOLD, TEST_WHEEL_LINES, TEST_WHEEL_MOUSE_ID, TestKey,
+    WheelAction, WheelInput, WheelMarker, WheelTest, gpu_cache_cold, is_click_marker, key_marker,
+    load_status_ok, on_origin, origin_port, paint_path, parse_origin_port, parse_test_key_delay,
+    parse_test_wheel_delay, player_profile_name, splash_indicator, splash_layout,
+    suspension_change, wheel_marker,
 };
 use crate::mcp::Call;
 use crate::splash::{
@@ -80,6 +81,21 @@ static UPSTREAM_LOG_RECORDS: AtomicU32 = AtomicU32::new(0);
 /// bounds how late CEF navigation events, the load timeout and `--roves-auto-close-ms` are
 /// handled. OS events (restore, show, close) end the wait immediately.
 const SUSPENDED_TICK: Duration = Duration::from_millis(16);
+/// Compiles Skia Graphite's D3D shaders without FXC optimizations (Dawn toggle
+/// `d3d_skip_shader_optimizations`), shortening the one-off stall the first time a game draws
+/// a new combination of effects on a cold GPU cache (first launch, CEF or driver update).
+///
+/// Chromium f2700724f59f: `gpu/config/gpu_finch_features.cc` reads the param from
+/// `kSkiaGraphite` (enabled by default on Windows) and
+/// `gpu/command_buffer/service/dawn_context_provider.cc` turns it into the Dawn toggle. Naming
+/// the feature does not change where Graphite runs: `gpu/config/gpu_util.cc` checks the GPU
+/// blocklist first and decides Intel GPUs through `kSkiaGraphiteWinIntel`, which ignores this
+/// param. Measured 2026-12-01 (NVIDIA, visual-novel-template settings dialog, cold profile):
+/// longest frame 167-200 ms -> 83-150 ms; warm blur-heavy scene unchanged (p99 16.8 ms, same 3D
+/// load). `--enable-skia-graphite-precompilation` was measured too and did not help (its fixed
+/// list has no blur), and shipping a GPU cache is not portable (keys include adapter, driver
+/// and Chromium version).
+const GRAPHITE_FAST_SHADERS: &str = "SkiaGraphite:dawn_disable_d3d_shader_optimizations/true";
 
 /// Entry of the browser process and of every CEF subprocess (via bootstrap.exe).
 ///
@@ -224,8 +240,29 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
     // `steam` feature, game mode: the run's one Steamworks client (README "Steam"), before
     // CEF and the wgpu device exist; dropped before CEF shuts down (`shutdown_steam`).
     let steam = start_steam(&log, &options, &cef_path);
+    // First-launch preparation (README "First-launch preparation"): a game that declares it
+    // draws its heavy screens under the startup screen while the GPU caches are cold.
+    let cold = options.game.is_some() && gpu_cache_cold(&options.cache_dir, &cef_version());
+    let prepare = options.game.as_ref().map(|game| {
+        let declared = crate::game::server::mods::Game::read(&game.dir)
+            .ok()
+            .flatten()
+            .is_some_and(|game| game.prepare);
+        log.line(format_args!(
+            "startup prepare declared={declared} gpu-cache-cold={cold} needed={}",
+            declared && cold
+        ));
+        Arc::new(crate::game::host_api::Prepare::new(declared && cold))
+    });
     let server = match options.game.as_ref() {
-        Some(game) => match start_game_server(&log, &options, game, &game_exit, steam.clone()) {
+        Some(game) => match start_game_server(
+            &log,
+            &options,
+            game,
+            &game_exit,
+            steam.clone(),
+            prepare.clone(),
+        ) {
             Ok(server) => {
                 log.line(format_args!(
                     "game loopback origin={} game-dir={} profile-dir={} browser_pid={}",
@@ -303,6 +340,17 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
 
     let mut config = CefRuntimeConfig::new(cef_path, CefSandboxMode::Sandboxed);
     config.cache_path = Some(options.cache_dir.clone());
+    config.command_line_switches.push((
+        "enable-features".to_owned(),
+        Some(GRAPHITE_FAST_SHADERS.to_owned()),
+    ));
+    if options.game.is_some() {
+        for (name, value) in crate::game_rules::single_document_switches() {
+            config
+                .command_line_switches
+                .push((name.to_owned(), value.map(str::to_owned)));
+        }
+    }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -377,6 +425,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         failure_reported: false,
         failure_presented: false,
         released_at: None,
+        prepare,
+        prepare_ended: false,
+        cold,
+        marker_written: false,
         failures: 0,
         checks: 0,
         exit_code: None,
@@ -472,6 +524,7 @@ fn start_game_server(
     game: &GameOptions,
     game_exit: &Arc<OnceLock<&'static str>>,
     steam: Option<Arc<SteamHandle>>,
+    prepare: Option<Arc<crate::game::host_api::Prepare>>,
 ) -> std::io::Result<Server> {
     use crate::game::host_api::{HostApi, HostConfig};
     use crate::game::server::mods::{Mods, ModsConfig, dev_mod_dirs};
@@ -495,6 +548,7 @@ fn start_game_server(
         }),
         steam,
         mods: Some(Arc::new(mods.clone())),
+        prepare,
     });
     match saves {
         Ok(dir) => log.line(format_args!("host api saves dir={}", dir.display())),
@@ -1141,6 +1195,15 @@ struct Probe {
     failure_presented: bool,
     /// Game mode: when the startup screen gave way to the game.
     released_at: Option<Instant>,
+    /// Game mode: first-launch preparation (README "First-launch preparation"); while it
+    /// holds, the startup screen stays up over the released game and input waits.
+    prepare: Option<Arc<crate::game::host_api::Prepare>>,
+    /// The preparation ended (done or `PREPARE_HOLD_CAP`) and was logged.
+    prepare_ended: bool,
+    /// Game mode: the GPU caches were cold at launch (`gpu_cache_cold`).
+    cold: bool,
+    /// The preparation marker was written for this launch.
+    marker_written: bool,
     /// Game mode with `Options::mcp` only: the local MCP bridge, dropped (session record
     /// removed) when the run starts closing.
     mcp: Option<crate::mcp::Bridge>,
@@ -1222,6 +1285,8 @@ struct State {
     background: wgpu::Color,
     /// Game mode only: the startup/failure screen logo textures.
     splash: Option<Splash>,
+    /// The page's file choosers waiting on SDL3 (`page_dialogs.rs`).
+    file_dialogs: crate::page_dialogs::FileDialogs,
 }
 
 /// Game mode: the startup/failure screen textures, uploaded once (premultiplied
@@ -1541,6 +1606,10 @@ impl Probe {
                     main_frame_navigation_policy: self.server.as_ref().map(|server| {
                         Arc::new(main_frame_policy(&server.origin)) as MainFrameNavigationPolicy
                     }),
+                    // Game mode: the page's JavaScript dialogs and file choosers are shown by
+                    // the player (`page_dialogs.rs`); windowless CEF would cancel them. The
+                    // fixture keeps CEF's default, unchanged.
+                    handle_dialogs: game,
                     ..Default::default()
                 },
             },
@@ -1575,6 +1644,7 @@ impl Probe {
             resumed_import_at: None,
             background,
             splash,
+            file_dialogs: Default::default(),
         })
     }
 
@@ -1601,6 +1671,8 @@ impl Probe {
         if !self.handle_web_events(events, mouse) {
             return;
         }
+        self.end_prepare();
+        self.write_prepare_marker();
         let Some(s) = self.state.as_mut() else { return };
         let mut timings = self.timings.as_mut().filter(|_| record);
 
@@ -1703,9 +1775,15 @@ impl Probe {
             }
             gate.end_turn(self.last_generation);
         }
+        // Field reads only: `s` borrows `self.state`.
+        let held = !self.prepare_ended
+            && self
+                .prepare
+                .as_deref()
+                .is_some_and(crate::game::host_api::Prepare::holding);
 
         let composed = match (self.gate, s.splash.as_ref()) {
-            (Some(gate), Some(splash)) if !gate.released() => {
+            (Some(gate), Some(splash)) if !gate.released() || held => {
                 let size = (s.surface_config.width, s.surface_config.height);
                 let target = composed_target_of(&s.host, &mut s.composed_target, size);
                 let commands = splash_commands(
@@ -2344,6 +2422,14 @@ impl Probe {
         let mut key_actions = Vec::new();
         let mut wheel_actions = Vec::new();
         let mut startup_failures = Vec::new();
+        for (id, paths) in s.file_dialogs.finished() {
+            let answered = s.producer.answer_file_dialog(id, paths.as_deref());
+            self.log.line(format_args!(
+                "page file dialog closed files={} answered={}",
+                paths.as_ref().map_or(0, Vec::len),
+                answered.is_ok()
+            ));
+        }
         for event in events {
             if let CefSurfaceEvent::Navigation(event) = event {
                 if let (Some(boot), Some(origin)) = (self.bootstrap.as_mut(), origin.as_deref())
@@ -2519,6 +2605,31 @@ impl Probe {
                     },
                     NavigationEvent::TitleChanged { title } => {
                         self.log.line(format_args!("title {title}"));
+                    },
+                    NavigationEvent::JsDialogRequested {
+                        id,
+                        kind,
+                        message,
+                        default_prompt,
+                        ..
+                    } => {
+                        self.log.line(format_args!("page dialog shown kind={kind:?}"));
+                        let (accepted, text) = crate::page_dialogs::show_js_dialog(
+                            &s.window,
+                            *kind,
+                            message,
+                            default_prompt,
+                        );
+                        let answered = s.producer.answer_js_dialog(*id, accepted, &text);
+                        self.log.line(format_args!(
+                            "page dialog closed kind={kind:?} accepted={accepted} answered={}",
+                            answered.is_ok()
+                        ));
+                    },
+                    NavigationEvent::FileDialogRequested { id, mode, .. } => {
+                        self.log
+                            .line(format_args!("page file dialog shown mode={mode:?}"));
+                        s.file_dialogs.open(&s.window, *id, *mode);
                     },
                     NavigationEvent::ContentProcessTerminated { status, .. } => {
                         self.log
@@ -3038,11 +3149,64 @@ impl Probe {
         false
     }
 
+    /// First-launch preparation still holding the startup screen over the released game.
+    fn prepare_held(&self) -> bool {
+        !self.prepare_ended
+            && self
+                .prepare
+                .as_deref()
+                .is_some_and(crate::game::host_api::Prepare::holding)
+    }
+
+    /// Records the game's preparation for this CEF build in the cache directory once it
+    /// ended on this cold launch, so later launches skip it (`gpu_cache_cold`).
+    fn write_prepare_marker(&mut self) {
+        let prepared = self
+            .prepare
+            .as_deref()
+            .is_some_and(crate::game::host_api::Prepare::needed);
+        if !self.cold || self.marker_written || !prepared || !self.prepare_ended {
+            return;
+        }
+        self.marker_written = true;
+        let marker = self.options.cache_dir.join(PREPARE_MARKER_FILE);
+        let written = std::fs::write(&marker, cef_version() + "\n");
+        self.log.line(format_args!(
+            "startup prepare marker-written={}",
+            written.is_ok()
+        ));
+    }
+
+    /// Ends the game's preparation once it called `core/prepared` or `PREPARE_HOLD_CAP`
+    /// passed since the release (`write_prepare_marker` then records it, so a game that never
+    /// calls `prepared` costs the cap once, not at every launch).
+    fn end_prepare(&mut self) {
+        let (Some(prepare), Some(released_at)) = (self.prepare.as_deref(), self.released_at) else {
+            return;
+        };
+        if self.prepare_ended {
+            return;
+        }
+        let timed_out = released_at.elapsed() >= PREPARE_HOLD_CAP;
+        if prepare.holding() && !timed_out {
+            return;
+        }
+        self.prepare_ended = true;
+        if !prepare.needed() {
+            return;
+        }
+        self.log.line(format_args!(
+            "startup prepare ended reason={} held_ms={}",
+            if prepare.holding() { "timeout" } else { "done" },
+            released_at.elapsed().as_millis()
+        ));
+    }
+
     /// Whether page input is forwarded: after the accepted load-end, and in the packaged
     /// launch only once the startup screen gave way to the game.
     fn input_ready(&self) -> bool {
         if self.options.player {
-            self.gate.is_some_and(StartupGate::released)
+            self.gate.is_some_and(StartupGate::released) && !self.prepare_held()
         } else {
             self.game_loaded_at.is_some()
         }
@@ -3202,6 +3366,12 @@ impl Probe {
                 Call::TypeText(text) => {
                     let window_id = self.state.as_ref().map_or(0, |s| s.window.id());
                     self.mcp_input(&[crate::mcp::text_event(window_id, text)])
+                },
+                Call::Processes => {
+                    crate::processes::request(move |result| reply.send(result));
+                    self.log
+                        .line(format_args!("mcp call method={method} queued=true"));
+                    continue;
                 },
             };
             self.log.line(format_args!(

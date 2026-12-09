@@ -404,6 +404,12 @@ await serveStdio(() => {
     "Read the running Roves game's host-side state: origin, URL, title, load/startup state, " +
     "whether input is accepted, window size in points, frame counters and recent console lines.",
     z.object({}), () => request("state"));
+  tool("get_processes",
+    "List Chromium's processes for the running game (browser, GPU, renderer, utility, workers) " +
+    "with CPU use (percent of one core since the previous sample; null on the first call), " +
+    "memory and GPU memory in bytes: the data of Chrome's task manager, read through CEF. " +
+    "Call it twice a few seconds apart to read CPU.",
+    z.object({}), () => request("processes"));
   tool("evaluate_script",
     "Evaluate a synchronous JavaScript expression in the game page and return its JSON value. " +
     "Promises are refused: start asynchronous work in one call and read its result later. " +

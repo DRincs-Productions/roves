@@ -37,6 +37,7 @@ Tools:
 | Tool | What it does |
 | --- | --- |
 | `get_state` | Host-side state: origin, URL, title, `loaded`, `startup` (`loading`/`released`/`failed`), `input_ready`, window size in points, frame and input counters, the last 50 console lines. Runs no page script. |
+| `get_processes` | Chromium's processes (browser, GPU, renderers, utilities, workers) with CPU (percent of one core since the previous sample, `null` on the first call), memory and GPU memory in bytes, from CEF's task manager (`CefTaskManager`), the data of Chrome's task manager window. |
 | `evaluate_script` | `{ "expression": "..." }` (max 16 KiB): synchronous JavaScript in the game page, JSON result (max 64 KiB). Promises are refused; start async work in one call, read it in a later one. The page's CSP still applies to `eval` inside the expression. It can change game state: treat it as a trusted development command. |
 | `click` | `{ "x": 100, "y": 60 }`: left click at a window point (CSS pixels at page zoom 1, top-left origin), through the game's normal input path. |
 | `press_key` | `{ "key": "ArrowRight" }`: keydown + keyup of one of ArrowLeft/Right/Up/Down, Enter, Escape, Space, Tab, Backspace, Delete, Home, End, PageUp, PageDown. No character is typed. |

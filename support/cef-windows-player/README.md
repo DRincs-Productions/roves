@@ -795,6 +795,47 @@ the release onto the template's menu, input, closing, the icon in Explorer and t
 save in the template, close, start again and load the save; start a second copy while the first
 runs (dialog "already running", exit 6, first copy unaffected).
 
+## Page dialogs (implemented 2026-12-02, not yet run in CI)
+
+`page_dialogs.rs`, shared by the three players. Game mode sets welding's `handle_dialogs`
+(`ROVES_PATCHES.md` change 4), so the game's JavaScript dialogs and file choosers reach the
+player instead of CEF's defaults. Before this, the windowless browser had no parent window and
+CEF cancelled every JavaScript dialog ("Default dialog implementation requires a parent window
+handle; canceling the JS dialog"): `alert` returned at once, `confirm` was false and `prompt`
+null.
+
+- `alert`, `confirm`, `prompt`, `beforeunload`: an SDL3 message box modal to the game window
+  (`SDL_ShowMessageBox`). The page's JavaScript is blocked until the answer, as in Chrome, so
+  the blocking box costs no game frame. `alert` has OK; `confirm` and `prompt` OK/Cancel;
+  `beforeunload` "Leave the game?" Leave/Stay. **Gap:** SDL's box has no text field, so an
+  accepted `prompt` returns its default text; a player-drawn box with a text field is the
+  follow-up.
+- `<input type=file>`, `showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`:
+  SDL3's asynchronous file dialogs, answered on a later loop turn. **Gap:** no type filters and
+  no start folder yet: sdl3-rs 0.20 frees both before SDL reads them (fixed upstream by
+  vhspace/sdl3-rs#488, released in 0.22; TODO).
+
+Log lines: `page dialog shown kind=<kind>`, `page dialog closed kind=<kind> accepted=<bool>
+answered=<bool>`, `page file dialog shown mode=<mode>`, `page file dialog closed files=<n>
+answered=<bool>` (the macOS and Linux players print the same with a `gate:` prefix). The
+message text and the chosen paths are not logged.
+
+Chromium comparison (f2700724f59f): Chrome draws these dialogs in its browser window
+(`components/javascript_dialogs/`, `ui/shell_dialogs/`); Roves has no browser UI, so it uses
+the platform's own boxes through SDL3, which also gives future console ports one place for
+their own UI. Library evaluation: SDL3 (already the player's window and input library) covers
+both; no new dependency.
+
+### Single game document: Chromium switches
+
+Game mode adds `game_rules::single_document_switches()` to CEF's command line (all players):
+`--disable-features=SpareRendererForSitePerProcess` (a renderer process kept warm for a
+cross-site navigation that never comes) and `--disable-back-forward-cache` (keeps the previous
+document after a full navigation, which the player blocks). The game's routes (History API,
+`#` fragments) are same-document navigations and use neither. Prerender needs no switch: CEF
+reports it unsupported. **To measure:** process count and RAM of a running game before and
+after (expected: one renderer process fewer), and startup time (the startup timeline).
+
 ## Host API (`/__roves/`, implemented 2026-11-25, not yet run in CI)
 
 Games call the player through `@drincs/roves-api` (`core`, `saves`, `steam`). The Servo shell served
@@ -830,7 +871,8 @@ contain a `__roves` or `__mods` folder: those prefixes are never served from the
   contract: the game closes. `relaunch` (`POST`) closes the same way and, once the run
   returned and the profile lock is released, the entry point starts the same executable with
   the same arguments (`host_api::relaunch_if_requested`). `is_available` answers `true`.
-  Servo's `save_file` is not ported.
+  `prepare_needed` and `prepared` (`POST`) drive the first-launch preparation (section
+  "First-use GPU stalls and first-launch preparation"). Servo's `save_file` is not ported.
 - **saves:** files `<profile root>\saves\<key>.save` of the persistent player profile;
   without one (`--roves-game-dir`, `--roves-isolated-profile`) every command answers the
   Servo "unavailable" values (`is_available` false). Commands and JSON replies are the
@@ -1276,6 +1318,77 @@ released from its startup screen with a software frame (exit 0), the persistent-
 host API launches exit 0. Cost: one CPU copy of the dirty rows plus one texture upload per
 painted frame (not measured; performance flow). In `--roves-sustained` the stall mailbox
 re-poll is observational and sees no DX12 frame in software mode.
+
+## First-use GPU stalls and first-launch preparation (2026-12-01, branch `gpu-first-launch`)
+
+The first time a game draws a new combination of effects (blur, shadows, rounded clips,
+gradients, an opacity and scale animation) Skia Graphite compiles the D3D pipelines it needs
+and one frame stalls. Measured on the visual-novel-template settings dialog, cold profile,
+NVIDIA: 167-290 ms, so its 100 ms opening animation is never seen; the second launch is smooth
+because Chromium keeps the pipelines in the profile (`GPUPersistentCache`, `GrShaderCache`,
+`ShaderCache` under the CEF cache directory). Deleting only those directories brings the stall
+back.
+
+Chromium (`f2700724f59f`) offers no way for an embedder to compile arbitrary pipelines ahead of
+use: the cache keys include adapter, driver, Chromium, Skia and Dawn versions (a cache built on
+another machine is useless), and `kSkiaGraphitePrecompilation`
+(`gpu/command_buffer/service/graphite_precompile.cc`, off by default) only covers a fixed list
+without blur. Measured with `--enable-skia-graphite-precompilation`: 167-217 ms, no gain.
+Rendering a list of the game's CSS effect classes at startup did not help either; only
+drawing the real screen once did (33 ms at the first real open; details below). So the player does two things:
+
+- **Faster compiles** (`GRAPHITE_FAST_SHADERS` in `app.rs`): the switch
+  `--enable-features=SkiaGraphite:dawn_disable_d3d_shader_optimizations/true`, read in
+  `gpu/config/gpu_finch_features.cc` and turned into the Dawn toggle
+  `d3d_skip_shader_optimizations` by `gpu/command_buffer/service/dawn_context_provider.cc`.
+  Naming the feature does not move Graphite: `gpu/config/gpu_util.cc` checks the GPU blocklist
+  first and decides Intel GPUs through `kSkiaGraphiteWinIntel` (which ignores the param).
+  Cold first open 83-150 ms; a warm blur-heavy scene keeps p50/p95/p99 at 16.7/16.7/16.8 ms
+  with the same 3D load (Performance counter `GPU Engine 3D`), so unoptimised shaders cost
+  nothing measurable there. Not measured on Intel or AMD.
+- **First-launch preparation** (`host_api::Prepare`, `game_rules::gpu_cache_cold`): a game
+  that calls `prepare()` from `@drincs/roves-api/startup` gets `"prepare": true` in
+  `game/roves-game.json` (roves-cli finds the call in the build). When the GPU caches are
+  cold (no `GPUPersistentCache`/`GrShaderCache` entries, or the `roves-prepared` marker in the
+  cache directory names another CEF build) `core/prepare_needed` answers `true`; the startup
+  screen then stays over the released game, and input waits, until the page calls
+  `core/prepared` or `PREPARE_HOLD_CAP` (10 s) passed since the release. The marker is
+  written then, so a game that never calls `prepared` costs the cap once. Under the startup
+  screen the game draws its heavy screens for real (open the settings, wait two frames, close
+  them), which compiles exactly the pipelines they need. A driver update also invalidates
+  Chromium's cache but is not detected. The macOS and Linux players answer `false` for now.
+
+Measured 2026-12-01 with the CI-built player (NVIDIA, 60 Hz, visual-novel-template settings
+dialog, longest frame of the first open, 3 launches each from a deleted profile): v0.9.3
+167-200 ms; faster compiles 83-133 ms; faster compiles plus a preparation that opens and
+closes the dialog under the startup screen 33 ms (the same as the second open), for 1.4 s
+more startup screen on that launch only. Later launches do not prepare (`needed=false`);
+their first open is 67 ms, mostly the game's own React render of the dialog (a script long
+animation frame of 62-78 ms), as with v0.9.3 (50-117 ms).
+
+Log lines: `startup prepare declared=<bool> gpu-cache-cold=<bool> needed=<bool>` and, after a
+preparation, `startup prepare ended reason=<done|timeout> held_ms=<n>` then
+`startup prepare marker-written=<bool>`.
+
+**Why the player cannot warm the shaders from the game's CSS (measured 2026-12-01/02, same
+NVIDIA machine, cold profile, 3 launches each).** A second windowless browser, created before
+the game's and drawing the 20 effects roves-cli extracted from the template's stylesheets
+(backdrop and filter blurs, shadows, blend modes, each plain, half transparent and as an
+animated composited layer, at the window's size and scale), ran in 0.7-1.8 s and left the
+first open at 83-133 ms (without it 100-133 ms). Bisecting the real dialog under the startup
+screen: only its blurred overlay 100-150 ms, only its content 33 ms. A Chromium trace
+(`--trace-startup` with `--trace-startup-format=json`, categories `gpu,skia,skia.gpu,
+disabled-by-default-skia.gpu,gpu.dawn`) shows the stall is a raster task waiting for Graphite
+pipelines compiled on first use: `TessellateStrokesRenderStep ... AnalyticClip` (stroked SVG
+icons inside a rounded `overflow` clip, in a 4x MSAA tile, 45-73 ms) and `BitmapTextRenderStep
+... AnalyticClip` (text in the same clip, 19-41 ms). A page of generic primitives (text,
+stroked and filled SVG, rounded rects, gradients, images) inside rounded clips covered most of
+them but not reliably (67-200 ms): a pipeline key holds more than its label (tiling, draw order,
+clip kind), so a page drawn from outside the game can only guess. The hidden browser was
+removed; the exact solution needs Skia's serialized pipeline keys
+(`ContextOptions::fPipelineCachingCallback`, `PrecompileContext::precompile`), which Chromium
+does not expose to embedders (see the custom CEF plan in `TODO.md`). About 70 ms of the first
+open is the game's own first React render of the dialog, which `prepare()` also warms.
 
 ## Pipeline
 

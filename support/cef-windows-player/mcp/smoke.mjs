@@ -60,7 +60,7 @@ const WINDOWS = process.platform === "win32";
 const HOST = WINDOWS ? "roves-cef-win " : "gate: ";
 const MARKER = "__ROVES_MCP__";
 assert.ok(serverPath, usage);
-const TOOLS = ["click", "evaluate_script", "get_state", "inspect_element", "page_snapshot", "pixi_scene",
+const TOOLS = ["click", "evaluate_script", "get_processes", "get_state", "inspect_element", "page_snapshot", "pixi_scene",
   "press_key", "screenshot", "type_text", "watch"];
 const log = (line) => process.stdout.write(`roves-mcp-smoke ${line}\n`);
 
@@ -319,6 +319,13 @@ async function fixture([exe, fixtureDir, out]) {
     assert.equal(state.origin, record.origin);
     assert.equal(state.launch, WINDOWS ? "game-dir" : "package");
     log(`state ${JSON.stringify({ ...state, console: undefined })}`);
+
+    // Chromium's task list through CEF's task manager (processes.rs).
+    const processes = await client.value("get_processes");
+    const types = new Set(processes.tasks.map((task) => task.type));
+    assert.ok(types.has("browser") && types.has("renderer"),
+      `get_processes lists the browser and a renderer: ${JSON.stringify(processes)}`);
+    log(`processes ${processes.tasks.length} types=${[...types].sort().join(",")}`);
 
     const evaluate = (expression) => client.tool("evaluate_script", { expression });
     const page = await until("fixture script", 20_000, async () => {

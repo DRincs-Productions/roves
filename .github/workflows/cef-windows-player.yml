@@ -1127,13 +1127,27 @@ jobs:
           $tools = Join-Path $env:RUNNER_TEMP 'roves-icon-tools'
           if (Test-Path -LiteralPath $tools) { Write-Output "::error::$tools already exists"; exit 1 }
           New-Item -ItemType Directory -Force $tools | Out-Null
-          python -m pip install --disable-pip-version-check --only-binary=:all: 'pillow==11.3.0'
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Network fetches (PyPI, GitHub releases) are retried: a transient failure here
+          # skipped every packaged-player step of a run.
+          foreach ($try in 1..3) {
+            python -m pip install --disable-pip-version-check --only-binary=:all: 'pillow==11.3.0'
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 3) { Write-Output '::error::pip install pillow failed 3 times'; exit 1 }
+            Start-Sleep -Seconds (10 * $try)
+          }
           $ico = Join-Path $tools 'roves.ico'
           python -I -c "import sys; from PIL import Image; im = Image.open(sys.argv[1]).convert('RGBA'); im.save(sys.argv[2], format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)]); print(Image.__version__)" (Join-Path $env:GITHUB_WORKSPACE 'icon.png') $ico
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ico)) { Write-Output '::error::icon conversion failed'; exit 1 }
           $rcedit = Join-Path $tools 'rcedit-x64.exe'
-          Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
+          foreach ($try in 1..3) {
+            try {
+              Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile $rcedit
+              break
+            } catch {
+              if ($try -eq 3) { Write-Output "::error::rcedit download failed 3 times: $_"; exit 1 }
+              Start-Sleep -Seconds (10 * $try)
+            }
+          }
           $hash = (Get-FileHash -Algorithm SHA256 $rcedit).Hash.ToLowerInvariant()
           if ($hash -ne '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a') {
             Write-Output "::error::rcedit-x64.exe SHA-256 $hash does not match the pin"; exit 1
@@ -1682,6 +1696,75 @@ jobs:
             if (-not (Test-Refusal 'damaged-port-file' 1 @('FAIL player profile root=.+ is damaged', 'player error dialog skipped', 'exit code=1$'))) { $failed = $true }
             Set-Content -LiteralPath $portFile -Value "$port" -NoNewline
           } else { Write-Output '::error::contention cases skipped: no profile root/origin'; $failed = $true }
+          Start-Sleep -Seconds 2
+          if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $failed = $true }
+          if ($failed) { exit 1 }
+      # First-launch preparation (README "First-use GPU stalls and first-launch preparation"):
+      # a throw-away copy of the package whose game is support/cef-windows-player/prepare-fixture
+      # ("prepare": true in its roves-game.json), launched twice with the same cache directory.
+      # Launch 1 starts on a cold GPU cache: core/prepare_needed must answer true, the fixture
+      # draws a heavy screen under the startup screen and calls core/prepared, the player ends
+      # the hold with reason=done and writes the roves-prepared marker. Launch 2 must not
+      # prepare when Chromium left GPU cache entries (on WARP it may write none; then the
+      # cache is still cold and launch 2 prepares again, which the step accepts and reports).
+      - name: first-launch preparation in the packaged player (cold, then warm)
+        if: (success() || failure()) && steps.package.outcome == 'success'
+        shell: pwsh
+        run: |
+          $src = '${{ steps.package.outputs.dir }}'
+          $out = Join-Path $env:RUNNER_TEMP 'cef-prepare'
+          if (Test-Path -LiteralPath $out) { Write-Output "::error::$out already exists"; exit 1 }
+          $pkg = Join-Path $out 'package'
+          $cache = Join-Path $out 'cache'
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Get-ChildItem -LiteralPath $src -Force | Where-Object Name -ne 'game' | Copy-Item -Destination $pkg -Recurse
+          Copy-Item -LiteralPath 'support/cef-windows-player/prepare-fixture' -Destination (Join-Path $pkg 'game') -Recurse
+          $exe = Join-Path $pkg 'play.exe'
+          if (Get-Process play -ErrorAction SilentlyContinue) {
+            Get-Process play -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 2
+          }
+          $failed = $false
+          function Invoke-Player([string]$name) {
+            $log = Join-Path $out "$name.log"
+            $arguments = @('--roves-no-error-dialog', "--roves-cache-dir=$cache", '--roves-timeout-ms=60000',
+              '--roves-auto-close-ms=4000', "--roves-log=$log", "--log-file=$(Join-Path $out "$name-cef-debug.log")")
+            $p = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $out -PassThru
+            $null = $p.Handle
+            $code = if ($p.WaitForExit(120000)) { $p.ExitCode } else { Get-Process play -ErrorAction SilentlyContinue | Stop-Process -Force; -1 }
+            Start-Sleep -Seconds 2
+            $lines = if (Test-Path $log) { @(Get-Content $log) } else { @() }
+            $lines | Select-String -Pattern 'startup |roves-prepare|FAIL' | ForEach-Object { Write-Host "  [$name] $($_.Line)" }
+            if ($code -ne 0) { Write-Output "::error::$name : exit $code (expected 0)"; $script:failed = $true }
+            return @{ name = $name; lines = $lines }
+          }
+          function Require($run, [string[]]$patterns) {
+            foreach ($pattern in $patterns) {
+              if (-not ($run.lines | Select-String -Pattern $pattern)) { Write-Output "::error::$($run.name): missing $pattern"; $script:failed = $true }
+            }
+          }
+          $cold = Invoke-Player 'cold'
+          Require $cold @('startup prepare declared=true gpu-cache-cold=true needed=true$',
+            'roves-prepare needed=true', 'roves-prepare prepared=true needed-after=false',
+            'startup prepare ended reason=done held_ms=\d+$', 'startup prepare marker-written=true$',
+            '^roves-cef-win startup released generation=\d+ ')
+          # Player mode: the CEF cache path is <profile root>\cef (PLAYER_CEF_DIR).
+          $cef = Join-Path $cache 'cef'
+          $marker = Join-Path $cef 'roves-prepared'
+          if (-not (Test-Path -LiteralPath $marker)) { Write-Output '::error::roves-prepared marker missing after the cold launch'; $failed = $true }
+          else { Write-Output "::notice::roves-prepared marker: $((Get-Content -Raw $marker).Trim())" }
+          $entries = @('GPUPersistentCache', 'GrShaderCache') | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $cef $_)) -and (Get-ChildItem -LiteralPath (Join-Path $cef $_) -Force | Select-Object -First 1)
+          }
+          Write-Output "::notice::GPU caches with entries after the cold launch: $($entries -join ', ')"
+          $warm = Invoke-Player 'warm'
+          if ($entries) {
+            Require $warm @('startup prepare declared=true gpu-cache-cold=false needed=false$', 'roves-prepare needed=false')
+            if ($warm.lines | Select-String -Pattern 'startup prepare ended') { Write-Output '::error::warm launch prepared again'; $failed = $true }
+          } else {
+            Write-Output '::notice::no GPU cache entries (software paint): the warm launch is still cold and prepares again'
+            Require $warm @('startup prepare declared=true gpu-cache-cold=true needed=true$', 'startup prepare ended reason=done')
+          }
           Start-Sleep -Seconds 2
           if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $failed = $true }
           if ($failed) { exit 1 }

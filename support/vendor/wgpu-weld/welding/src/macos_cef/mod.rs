@@ -117,6 +117,8 @@ pub struct MacosCefProducer {
     #[cfg(feature = "cef-runtime")]
     permissions: Arc<crate::permissions::Permissions>,
     #[cfg(feature = "cef-runtime")]
+    dialogs: Arc<crate::dialogs::Dialogs>,
+    #[cfg(feature = "cef-runtime")]
     devtools: Arc<crate::devtools::DevToolsChannel>,
     #[cfg(feature = "cef-runtime")]
     snapshots: Arc<crate::snapshot::SnapshotChannel>,
@@ -287,6 +289,13 @@ impl MacosCefProducer {
         let snapshots = Arc::new(crate::snapshot::SnapshotChannel::default());
         let permissions = Arc::new(crate::permissions::Permissions::default());
         permissions.set_enabled(config.surface.handle_permission_requests);
+        // Roves change: JavaScript dialogs and file choosers (crate::dialogs).
+        let dialogs = Arc::new(crate::dialogs::Dialogs::default());
+        dialogs.set_enabled(config.surface.handle_dialogs);
+        let jsdialog_handler =
+            crate::dialogs::handlers::WeldJsDialogHandler::build(events.clone(), dialogs.clone());
+        let dialog_handler =
+            crate::dialogs::handlers::WeldDialogHandler::build(events.clone(), dialogs.clone());
         let permission_handler =
             cef_backed::WeldPermissionHandler::build(events.clone(), permissions.clone());
         let context_menu_handler =
@@ -302,6 +311,8 @@ impl MacosCefProducer {
             permission_handler,
             context_menu_handler,
             find_handler,
+            jsdialog_handler,
+            dialog_handler,
             scripts.clone(),
             events.clone(),
         );
@@ -350,6 +361,7 @@ impl MacosCefProducer {
             downloads,
             auth,
             permissions,
+            dialogs,
             devtools,
             snapshots,
             _devtools_registration: None,
@@ -847,6 +859,39 @@ impl CefSurfaceProducer for MacosCefProducer {
 
     fn deny_permission(&mut self, id: crate::PermissionId) -> Result<(), WeldError> {
         self.answer_permission(id, false)
+    }
+
+    fn answer_js_dialog(
+        &mut self,
+        id: crate::DialogId,
+        accepted: bool,
+        user_input: &str,
+    ) -> Result<(), WeldError> {
+        #[cfg(feature = "cef-runtime")]
+        {
+            return crate::dialogs::handlers::answer_js(&self.dialogs, id, accepted, user_input);
+        }
+        #[cfg(not(feature = "cef-runtime"))]
+        {
+            let _ = (id, accepted, user_input);
+            Err(WeldError::PlatformUnsupported("dialogs need the cef-runtime feature"))
+        }
+    }
+
+    fn answer_file_dialog(
+        &mut self,
+        id: crate::DialogId,
+        paths: Option<&[std::path::PathBuf]>,
+    ) -> Result<(), WeldError> {
+        #[cfg(feature = "cef-runtime")]
+        {
+            return crate::dialogs::handlers::answer_file(&self.dialogs, id, paths);
+        }
+        #[cfg(not(feature = "cef-runtime"))]
+        {
+            let _ = (id, paths);
+            Err(WeldError::PlatformUnsupported("dialogs need the cef-runtime feature"))
+        }
     }
 
     fn answer_auth(
