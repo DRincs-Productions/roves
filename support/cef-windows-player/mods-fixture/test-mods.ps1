@@ -170,6 +170,14 @@ function Test-Run([string] $label, [string] $package, [string[]] $expected, [str
   $proc = Start-Process -FilePath (Join-Path $package 'play.exe') -ArgumentList $arguments -WorkingDirectory $Out -PassThru
   $null = $proc.Handle
   if (-not $proc.WaitForExit(180000)) {
+    # The processes still alive and the end of the log show where the player hung.
+    Get-CimInstance Win32_Process -Filter "Name = 'play.exe'" | ForEach-Object {
+      $type = if ($_.CommandLine -match '--type=([\w-]+)') { $Matches[1] } else { 'browser' }
+      Write-Output "::notice::mods ${label}: still running pid=$($_.ProcessId) type=$type"
+    }
+    if (Test-Path -LiteralPath $log) {
+      Get-Content -LiteralPath $log -Tail 40 | ForEach-Object { Write-Output "::notice::mods ${label} log: $_" }
+    }
     Get-Process play -ErrorAction SilentlyContinue | Stop-Process -Force
     Fail "${label}: the player did not exit in time"; return
   }
