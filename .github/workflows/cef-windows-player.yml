@@ -73,9 +73,9 @@ jobs:
     # rustc and nested cargo spawned by the bundle binary (cef::build_util) uses 1.99.1.
     env:
       RUSTUP_TOOLCHAIN: 1.99.1
-      # Test branch only (cef-fork-test): build and gate the player against a package of the
-      # Roves CEF fork (DRincs-Productions/cef pre-release tag) instead of the official CEF 154
-      # that cef-dll-sys downloads. Empty means the official CEF.
+      # The Roves CEF build (DRincs-Productions/cef release tag, the cef-rs zip of the fork)
+      # the player is built and gated against, instead of the official CEF 154 that
+      # cef-dll-sys downloads. Empty means the official CEF.
       ROVES_CEF_PACKAGE_TAG: roves-package-chrome-7
       # Single opt-in for the MCP-enabled development package (packaged MCP smoke + upload),
       # used by both steps below. Three sources: the manual input enable-mcp=true
@@ -110,10 +110,10 @@ jobs:
           "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'cef-win-target')" >> $env:GITHUB_ENV
           # CEF 154 distribution, kept apart from the stage-1 probe's CEF 156.
           "CEF_PATH=$(Join-Path $env:RUNNER_TEMP 'cef154')" >> $env:GITHUB_ENV
-      # The fork package is laid out for cef-rs (cef_windows_x86_64/ with archive.json), so
+      # The Roves CEF package is laid out for cef-rs (cef_windows_x86_64/ with archive.json), so
       # CEF_PATH points straight at it and cef-dll-sys uses it as is; its bootstrap.exe becomes
       # play.exe, matching its libcef.dll.
-      - name: use the Roves CEF fork package
+      - name: use the Roves CEF package
         if: env.ROVES_CEF_PACKAGE_TAG != ''
         shell: pwsh
         env:
@@ -1802,8 +1802,8 @@ jobs:
       # any CORS header. On WARP the player uses CEF's software output, so every launch must
       # exit 0 without any FAIL, WARP launches must report `evidence=software`, and launch 3
       # must release its startup screen (auto-close counts from the release).
-      # Test branch (cef-fork-test): keep the player and CEF debug logs of this gate when it
-      # fails; a timed-out launch prints nothing in the step itself.
+      # Keep the player and CEF debug logs of this gate when it fails; a timed-out launch
+      # prints nothing in the step itself (one unexplained timeout on 2026-12-09).
       - name: upload the persistent-profile logs (on failure)
         if: failure()
         uses: actions/upload-artifact@v4
