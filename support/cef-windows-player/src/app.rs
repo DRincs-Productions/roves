@@ -898,6 +898,10 @@ impl Options {
                 "game-dir" => game_dir = Some(value.to_owned()),
                 // `roves mod dev`: read by `server::mods::dev_mod_dirs` (README "Mods and DLC").
                 "dev-mod" if !value.is_empty() => {},
+                // Roves CEF build: Graphite pipeline keys (README "Graphite pipeline keys").
+                // Chromium reads them from this command line and the GPU process gets them
+                // from `gpu_process_host.cc`; the player only lets them through.
+                "record-pipeline-keys" | "precompile-pipeline-keys" if !value.is_empty() => {},
                 "port" => {
                     port = Some(
                         value

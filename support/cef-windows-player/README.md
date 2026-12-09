@@ -1390,6 +1390,22 @@ removed; the exact solution needs Skia's serialized pipeline keys
 does not expose to embedders (see the custom CEF plan in `TODO.md`). About 70 ms of the first
 open is the game's own first React render of the dialog, which `prepare()` also warms.
 
+### Graphite pipeline keys (Roves CEF build, 2026-12-09, being measured)
+
+The Roves CEF build (fork `gpu/command_buffer/service/roves_pipeline_keys.{h,cc}`) exposes
+Skia's serialized pipeline keys through two Chromium switches, which the player lets through
+to CEF unchanged (`app.rs`, they are not player options):
+
+- `--roves-record-pipeline-keys=<file>`: the GPU process appends the key of every Graphite
+  pipeline it creates to `<file>` (format `RVPK` v1). On Windows the GPU process cannot write
+  files from its sandbox, so recording also needs `--disable-gpu-sandbox` (development only).
+- `--roves-precompile-pipeline-keys=<file>`: at GPU process start the keys are compiled before
+  the first frame needs them; the log gets `Roves: precompiled <n> of <total> Graphite
+  pipelines in <ms> ms`. Keys from another Chromium/Skia version are skipped.
+
+Neither is used by the packaged player yet; whether it should precompile a file shipped with
+the game depends on the measurements of the first open.
+
 ## Pipeline
 
 1. CEF's `bootstrap.exe` (shipped as `roves_cef_windows_player.exe`) initializes the
