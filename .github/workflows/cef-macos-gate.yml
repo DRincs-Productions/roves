@@ -49,6 +49,11 @@ jobs:
       # The repository root rust-toolchain.toml pins the engine toolchain; welding needs
       # 1.97.1+ and wgpu-weld e991684 uses 1.99.1, as the Windows player does.
       RUSTUP_TOOLCHAIN: 1.99.1
+      # The Roves CEF build (DRincs-Productions/cef release tag, the cef-rs tar.gz of the
+      # fork) the gate is built against, instead of the official CEF 154 that cef-dll-sys
+      # downloads. Empty means the official CEF (until the fork's package for this
+      # platform passes the gate).
+      ROVES_CEF_PACKAGE_TAG: ''
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +82,22 @@ jobs:
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/gate-target" >> "$GITHUB_ENV"
           # CEF 154 distribution; also read at run time by the bundle binary.
           echo "CEF_PATH=$RUNNER_TEMP/cef154" >> "$GITHUB_ENV"
+      # The package is the folder cef-dll-sys extracts (archive.json, CMake files, libcef
+      # and resources): CEF_PATH points straight at it and cef-dll-sys uses it as is.
+      - name: use the Roves CEF package
+        if: env.ROVES_CEF_PACKAGE_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/cef-roves"
+          gh release download "$ROVES_CEF_PACKAGE_TAG" --repo DRincs-Productions/cef             --pattern '*.tar.gz' --pattern SHA256SUMS.txt --dir "$dir"             || { echo "::error::cannot download $ROVES_CEF_PACKAGE_TAG"; exit 1; }
+          (cd "$dir" && shasum -a 256 -c SHA256SUMS.txt) || { echo "::error::checksum mismatch"; exit 1; }
+          tar -xzf "$dir"/*.tar.gz -C "$dir"
+          cef="$dir/cef_macos_aarch64"
+          name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$cef/archive.json")"
+          echo "CEF_PATH=$cef" >> "$GITHUB_ENV"
+          echo "::notice::CEF from $ROVES_CEF_PACKAGE_TAG: $name"
       - name: restore cargo and CEF cache
         id: cache
         uses: actions/cache/restore@v4
