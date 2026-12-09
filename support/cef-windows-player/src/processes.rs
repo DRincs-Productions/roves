@@ -65,24 +65,35 @@ fn collect() -> Result<Value, String> {
     if count > 0 && manager.task_ids_list(Some(&mut ids)) == 0 {
         return Err("the task list could not be read".to_owned());
     }
-    let tasks: Vec<Value> = ids
-        .iter()
-        .filter_map(|&id| {
-            let mut info = TaskInfo::default();
-            (manager.task_info(id, Some(&mut info)) != 0).then(|| {
-                task_json(
-                    info.id,
-                    info.type_.get_raw(),
-                    &info.title.to_string(),
-                    info.cpu_usage,
-                    info.memory,
-                    info.gpu_memory,
-                    info.is_gpu_memory_inflated != 0,
-                )
-            })
-        })
-        .collect();
+    let tasks: Vec<Value> = ids.iter().filter_map(|&id| task(&manager, id)).collect();
     Ok(json!({ "tasks": tasks }))
+}
+
+/// One task through CEF's C function. cef-rs (154.5, still in 156.7)
+/// `ImplTaskManager::task_info` hands CEF a temporary copy of the `TaskInfo` and never copies
+/// it back, so the caller's struct keeps its defaults (id 0, type unknown, empty title):
+/// TODO.md has the upstream issue. The C call fills `cef_task_info_t` directly.
+fn task(manager: &cef::TaskManager, id: i64) -> Option<Value> {
+    let raw = manager.get_raw();
+    let mut info: cef::sys::_cef_task_info_t = TaskInfo::default().into();
+    // SAFETY: `raw` is the task manager CEF returned on this (UI) thread and stays alive while
+    // `manager` holds its reference; `info` is a zeroed `cef_task_info_t` with its `size` set,
+    // which `get_task_info` fills.
+    let ok = unsafe { (*raw).get_task_info.map(|f| f(raw, id, &mut info))? };
+    let title = cef::CefString::from(&info.title as *const _).to_string();
+    // SAFETY: CEF allocated the title (or left it empty); clearing frees it once.
+    unsafe { cef::sys::cef_string_utf16_clear(&mut info.title) };
+    (ok != 0).then(|| {
+        task_json(
+            info.id,
+            info.type_ as i32,
+            &title,
+            info.cpu_usage,
+            info.memory,
+            info.gpu_memory,
+            info.is_gpu_memory_inflated != 0,
+        )
+    })
 }
 
 type Answer = Box<dyn FnOnce(Result<Value, String>) + Send>;
