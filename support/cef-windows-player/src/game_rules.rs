@@ -1114,25 +1114,9 @@ impl StartupGate {
     }
 }
 
-/// First-launch preparation (README "First-launch preparation"): file in the CEF cache
-/// directory holding the CEF version whose GPU caches a preparation already filled.
-pub(crate) const PREPARE_MARKER_FILE: &str = "roves-prepared";
-/// Longest time the startup screen stays up after the game's first frame while a preparing
-/// game has not called `core/prepared` (a game that never calls it costs this once).
+/// Startup preparation (README "Startup preparation"): longest time the startup screen stays
+/// up after the game's first frame while a preparing game has not called `core/prepared`.
 pub(crate) const PREPARE_HOLD_CAP: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Whether Chromium's GPU caches in `cache_dir` (the CEF cache path) are cold for this CEF
-/// build: no GPU pipeline cache yet (a new profile or one whose cache was cleared), or no
-/// preparation recorded for `cef_version` (the pipeline keys change with Chromium, Skia and
-/// Dawn). A driver update also invalidates the cache but is not detected here.
-pub(crate) fn gpu_cache_cold(cache_dir: &std::path::Path, cef_version: &str) -> bool {
-    let has_entries = |name: &str| {
-        std::fs::read_dir(cache_dir.join(name)).is_ok_and(|mut dir| dir.next().is_some())
-    };
-    let prepared = std::fs::read_to_string(cache_dir.join(PREPARE_MARKER_FILE))
-        .is_ok_and(|text| text.trim() == cef_version);
-    !prepared || !(has_entries("GPUPersistentCache") || has_entries("GrShaderCache"))
-}
 
 /// Startup screen: top-left corners of a column of `items` (`(width, height)` in physical
 /// pixels, top to bottom, `None` = not drawn) centred in a `w` x `h` target, `gap` pixels
@@ -2248,27 +2232,6 @@ mod tests {
         assert!(released.released());
         assert!(released.fail(StartupFailure::RendererTerminated));
         assert_eq!(released.failure(), Some(StartupFailure::RendererTerminated));
-    }
-
-    #[test]
-    fn gpu_cache_cold_until_prepared_for_this_cef() {
-        let dir = std::env::temp_dir().join(format!("roves-gpu-cold-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // New profile.
-        assert!(gpu_cache_cold(&dir, "154.1"));
-        // Pipelines cached, but no preparation recorded.
-        std::fs::create_dir_all(dir.join("GPUPersistentCache")).unwrap();
-        std::fs::write(dir.join("GPUPersistentCache").join("data"), b"x").unwrap();
-        assert!(gpu_cache_cold(&dir, "154.1"));
-        // Prepared for this CEF build: warm.
-        std::fs::write(dir.join(PREPARE_MARKER_FILE), "154.1\n").unwrap();
-        assert!(!gpu_cache_cold(&dir, "154.1"));
-        // Another CEF build, or the GPU cache cleared: cold again.
-        assert!(gpu_cache_cold(&dir, "155.0"));
-        std::fs::remove_dir_all(dir.join("GPUPersistentCache")).unwrap();
-        assert!(gpu_cache_cold(&dir, "154.1"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

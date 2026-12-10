@@ -150,8 +150,8 @@ pub struct Game {
     pub dlc: BTreeMap<String, BTreeMap<String, String>>,
     /// Libraries the game shares with add-ons.
     pub shared: BTreeMap<String, SharedLib>,
-    /// The game draws its heavy screens under the startup screen on a launch with a cold GPU
-    /// cache (`roves-game.json` `prepare`, README "First-launch preparation").
+    /// The game does its startup work under the startup screen at every launch
+    /// (`roves-game.json` `prepare`, README "Startup preparation").
     pub prepare: bool,
 }
 

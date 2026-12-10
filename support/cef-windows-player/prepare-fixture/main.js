@@ -1,10 +1,9 @@
-// CI fixture of the first-launch preparation (README "First-use GPU stalls and first-launch
-// preparation"), packaged as the game of a throw-away package with `"prepare": true` in its
-// roves-game.json and launched twice with the same cache directory:
-//   1. cold GPU cache -> core/prepare_needed is true: draw a heavy screen for a few frames
-//      under the startup screen, then core/prepared;
-//   2. warm cache     -> core/prepare_needed is false: nothing to do.
-// Every step is one console line `roves-prepare ...` that the workflow checks in the log.
+// CI fixture of the startup preparation (README "Startup preparation"), packaged as the game
+// of a throw-away package with `"prepare": true` in its roves-game.json and launched twice
+// with the same cache directory. At every launch core/prepare_needed is true: the fixture
+// loads its data (data.json) under the startup screen, then calls
+// core/prepared. Every step is one console line `roves-prepare ...` that the workflow checks
+// in the log.
 const host = window.__ROVES__;
 const log = (line) => {
   console.log(`roves-prepare ${line}`);
@@ -18,18 +17,14 @@ const call = async (cmd) => {
   if (!response.ok) throw new Error(`core/${cmd}: HTTP ${response.status}`);
   return response.json();
 };
-const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 (async () => {
   try {
     const needed = await call("prepare_needed");
     log(`needed=${needed}`);
     if (!needed) return;
-    const screen = document.createElement("div");
-    screen.className = "heavy";
-    document.body.append(screen);
-    for (let i = 0; i < 6; i++) await frame();
-    screen.remove();
+    const data = await (await fetch("data.json")).json();
+    log(`loaded=${data.name}`);
     log(`prepared=${await call("prepared")} needed-after=${await call("prepare_needed")}`);
   } catch (error) {
     log(`error ${error}`);

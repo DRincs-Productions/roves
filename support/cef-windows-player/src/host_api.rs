@@ -70,15 +70,15 @@ pub struct HostConfig {
     /// The `mods` module (`server::mods::Mods`, README "Mods and DLC"); `None` answers "not
     /// supported" with an empty list.
     pub mods: Option<Arc<dyn Module>>,
-    /// First-launch preparation (README "First-launch preparation"); `None` answers "not
+    /// Startup preparation (README "Startup preparation"); `None` answers "not
     /// needed".
     pub prepare: Option<Arc<Prepare>>,
 }
 
-/// First-launch preparation: on a launch with a cold GPU cache, a game that declares
-/// `"prepare": true` in `roves-game.json` draws its heavy screens once under the startup
-/// screen, so the GPU pipelines they need are compiled before the player sees them.
-/// `core/prepare_needed` tells the page whether to do it; `core/prepared` ends it.
+/// Startup preparation: at every launch, a game that declares `"prepare": true` in
+/// `roves-game.json` does its own startup work (downloading assets, loading data) under the
+/// startup screen. `core/prepare_needed` tells the page whether to do it; `core/prepared`
+/// ends it.
 #[derive(Debug, Default)]
 pub struct Prepare {
     needed: bool,
@@ -93,7 +93,7 @@ impl Prepare {
         }
     }
 
-    /// This launch prepares (declared by the game and the GPU caches are cold).
+    /// This launch prepares (declared by the game).
     pub fn needed(&self) -> bool {
         self.needed
     }

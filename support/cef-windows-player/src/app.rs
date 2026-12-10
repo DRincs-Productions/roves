@@ -18,11 +18,11 @@ use crate::game::{Console, GameOptions, Input, Server};
 use crate::game_rules::{
     ClickAction, ClickInput, ClickTest, CycleAction, FORCE_CPU_PAINT_ENV, KeyAction, KeyInput,
     KeyTest, Milestone, MinimizeCycle, PLAYER_CEF_DIR, PLAYER_GAME_DIR, PLAYER_LOCK_FILE,
-    PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PREPARE_HOLD_CAP, PREPARE_MARKER_FILE, PaintPath,
-    Startup, StartupFailure, StartupGate, Suspension, TEST_CLICK_MOUSE_ID, TEST_CLICK_POINT,
+    PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PREPARE_HOLD_CAP, PaintPath, Startup,
+    StartupFailure, StartupGate, Suspension, TEST_CLICK_MOUSE_ID, TEST_CLICK_POINT,
     TEST_KEY_KEYBOARD_ID, TEST_MINIMIZE_HOLD, TEST_WHEEL_LINES, TEST_WHEEL_MOUSE_ID, TestKey,
-    WheelAction, WheelInput, WheelMarker, WheelTest, gpu_cache_cold, is_click_marker, key_marker,
-    load_status_ok, on_origin, origin_port, paint_path, parse_origin_port, parse_test_key_delay,
+    WheelAction, WheelInput, WheelMarker, WheelTest, is_click_marker, key_marker, load_status_ok,
+    on_origin, origin_port, paint_path, parse_origin_port, parse_test_key_delay,
     parse_test_wheel_delay, player_profile_name, splash_indicator, splash_layout,
     suspension_change, wheel_marker,
 };
@@ -240,19 +240,15 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
     // `steam` feature, game mode: the run's one Steamworks client (README "Steam"), before
     // CEF and the wgpu device exist; dropped before CEF shuts down (`shutdown_steam`).
     let steam = start_steam(&log, &options, &cef_path);
-    // First-launch preparation (README "First-launch preparation"): a game that declares it
-    // draws its heavy screens under the startup screen while the GPU caches are cold.
-    let cold = options.game.is_some() && gpu_cache_cold(&options.cache_dir, &cef_version());
+    // Startup preparation (README "Startup preparation"): a game that declares it does its
+    // own startup work (downloads, loading) under the startup screen, at every launch.
     let prepare = options.game.as_ref().map(|game| {
         let declared = crate::game::server::mods::Game::read(&game.dir)
             .ok()
             .flatten()
             .is_some_and(|game| game.prepare);
-        log.line(format_args!(
-            "startup prepare declared={declared} gpu-cache-cold={cold} needed={}",
-            declared && cold
-        ));
-        Arc::new(crate::game::host_api::Prepare::new(declared && cold))
+        log.line(format_args!("startup prepare declared={declared}"));
+        Arc::new(crate::game::host_api::Prepare::new(declared))
     });
     let server = match options.game.as_ref() {
         Some(game) => match start_game_server(
@@ -427,8 +423,6 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         released_at: None,
         prepare,
         prepare_ended: false,
-        cold,
-        marker_written: false,
         failures: 0,
         checks: 0,
         exit_code: None,
@@ -1199,15 +1193,11 @@ struct Probe {
     failure_presented: bool,
     /// Game mode: when the startup screen gave way to the game.
     released_at: Option<Instant>,
-    /// Game mode: first-launch preparation (README "First-launch preparation"); while it
-    /// holds, the startup screen stays up over the released game and input waits.
+    /// Game mode: startup preparation (README "Startup preparation"); while it holds, the
+    /// startup screen stays up over the released game and input waits.
     prepare: Option<Arc<crate::game::host_api::Prepare>>,
     /// The preparation ended (done or `PREPARE_HOLD_CAP`) and was logged.
     prepare_ended: bool,
-    /// Game mode: the GPU caches were cold at launch (`gpu_cache_cold`).
-    cold: bool,
-    /// The preparation marker was written for this launch.
-    marker_written: bool,
     /// Game mode with `Options::mcp` only: the local MCP bridge, dropped (session record
     /// removed) when the run starts closing.
     mcp: Option<crate::mcp::Bridge>,
@@ -1676,7 +1666,6 @@ impl Probe {
             return;
         }
         self.end_prepare();
-        self.write_prepare_marker();
         let Some(s) = self.state.as_mut() else { return };
         let mut timings = self.timings.as_mut().filter(|_| record);
 
@@ -2617,7 +2606,8 @@ impl Probe {
                         default_prompt,
                         ..
                     } => {
-                        self.log.line(format_args!("page dialog shown kind={kind:?}"));
+                        self.log
+                            .line(format_args!("page dialog shown kind={kind:?}"));
                         let (accepted, text) = crate::page_dialogs::show_js_dialog(
                             &s.window,
                             *kind,
@@ -3153,7 +3143,7 @@ impl Probe {
         false
     }
 
-    /// First-launch preparation still holding the startup screen over the released game.
+    /// Startup preparation still holding the startup screen over the released game.
     fn prepare_held(&self) -> bool {
         !self.prepare_ended
             && self
@@ -3162,28 +3152,8 @@ impl Probe {
                 .is_some_and(crate::game::host_api::Prepare::holding)
     }
 
-    /// Records the game's preparation for this CEF build in the cache directory once it
-    /// ended on this cold launch, so later launches skip it (`gpu_cache_cold`).
-    fn write_prepare_marker(&mut self) {
-        let prepared = self
-            .prepare
-            .as_deref()
-            .is_some_and(crate::game::host_api::Prepare::needed);
-        if !self.cold || self.marker_written || !prepared || !self.prepare_ended {
-            return;
-        }
-        self.marker_written = true;
-        let marker = self.options.cache_dir.join(PREPARE_MARKER_FILE);
-        let written = std::fs::write(&marker, cef_version() + "\n");
-        self.log.line(format_args!(
-            "startup prepare marker-written={}",
-            written.is_ok()
-        ));
-    }
-
     /// Ends the game's preparation once it called `core/prepared` or `PREPARE_HOLD_CAP`
-    /// passed since the release (`write_prepare_marker` then records it, so a game that never
-    /// calls `prepared` costs the cap once, not at every launch).
+    /// passed since the release.
     fn end_prepare(&mut self) {
         let (Some(prepare), Some(released_at)) = (self.prepare.as_deref(), self.released_at) else {
             return;

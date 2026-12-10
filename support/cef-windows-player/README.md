@@ -871,8 +871,8 @@ contain a `__roves` or `__mods` folder: those prefixes are never served from the
   contract: the game closes. `relaunch` (`POST`) closes the same way and, once the run
   returned and the profile lock is released, the entry point starts the same executable with
   the same arguments (`host_api::relaunch_if_requested`). `is_available` answers `true`.
-  `prepare_needed` and `prepared` (`POST`) drive the first-launch preparation (section
-  "First-use GPU stalls and first-launch preparation"). Servo's `save_file` is not ported.
+  `prepare_needed` and `prepared` (`POST`) drive the startup preparation (section
+  "Startup preparation"). Servo's `save_file` is not ported.
 - **saves:** files `<profile root>\saves\<key>.save` of the persistent player profile;
   without one (`--roves-game-dir`, `--roves-isolated-profile`) every command answers the
   Servo "unavailable" values (`is_available` false). Commands and JSON replies are the
@@ -1319,23 +1319,40 @@ host API launches exit 0. Cost: one CPU copy of the dirty rows plus one texture 
 painted frame (not measured; performance flow). In `--roves-sustained` the stall mailbox
 re-poll is observational and sees no DX12 frame in software mode.
 
-## First-use GPU stalls and first-launch preparation (2026-12-01, branch `gpu-first-launch`)
+## First-use GPU stalls (2026-12-01, updated 2026-12-10)
 
 The first time a game draws a new combination of effects (blur, shadows, rounded clips,
 gradients, an opacity and scale animation) Skia Graphite compiles the D3D pipelines it needs
-and one frame stalls. Measured on the visual-novel-template settings dialog, cold profile,
-NVIDIA: 167-290 ms, so its 100 ms opening animation is never seen; the second launch is smooth
-because Chromium keeps the pipelines in the profile (`GPUPersistentCache`, `GrShaderCache`,
-`ShaderCache` under the CEF cache directory). Deleting only those directories brings the stall
-back.
+and the GPU process stalls. Measured on the visual-novel-template settings dialog, cold profile,
+NVIDIA: its 100 ms opening animation is not seen at the first open; Chromium keeps the
+pipelines in the profile (`GPUPersistentCache`, `GrShaderCache`, `ShaderCache` under the CEF
+cache directory), and deleting only those directories brings the stall back.
+
+**Why the opening animation is lost (Chromium trace, 2026-12-10, Roves CEF package
+`roves-package-chrome-windows-24`).** Two causes add up:
+
+1. The dialog's `enter` keyframes (tw-animate-css, used by shadcn) contain
+   `filter: blur(var(--tw-enter-blur,0))`. Blink refuses to run a filter animation on the
+   compositor when an operation "moves pixels", and `BlurFilterOperation::MovesPixels()` is
+   true even for `blur(0)` (`compositeFailed` 4096, `kFilterRelatedPropertyMayMovePixels` in
+   `third_party/blink/renderer/core/animation/compositor_animations.cc`). On the main thread
+   the animation starts at the frame time just after the click, while the first open keeps
+   the main thread busy for 200-300 ms (about 145 ms of script, the game's React render, and
+   134 ms of forced style and layout): the animation has ended before the first frame with the
+   dialog. The Roves CEF build fixes this (fork `ROVES_CHANGES.md`, zero blur and zero drop
+   shadow do not move pixels); with the same keyframes without `filter` the animation ran on
+   the compositor through the main-thread work.
+2. On the compositor the GPU process still waits 25-45 ms in `CommandBuffer::addRenderPass`
+   for pipelines compiled on first use: 4-6 frames drawn during the 100 ms animation, one gap
+   of 43-76 ms. With the pipeline keys recorded on this flow and precompiled (33 of 35), 6-7
+   frames and a largest gap of 22-30 ms: the animation is smooth.
 
 Chromium (`f2700724f59f`) offers no way for an embedder to compile arbitrary pipelines ahead of
 use: the cache keys include adapter, driver, Chromium, Skia and Dawn versions (a cache built on
 another machine is useless), and `kSkiaGraphitePrecompilation`
 (`gpu/command_buffer/service/graphite_precompile.cc`, off by default) only covers a fixed list
 without blur. Measured with `--enable-skia-graphite-precompilation`: 167-217 ms, no gain.
-Rendering a list of the game's CSS effect classes at startup did not help either; only
-drawing the real screen once did (33 ms at the first real open; details below). So the player does two things:
+The player uses faster compiles:
 
 - **Faster compiles** (`GRAPHITE_FAST_SHADERS` in `app.rs`): the switch
   `--enable-features=SkiaGraphite:dawn_disable_d3d_shader_optimizations/true`, read in
@@ -1346,29 +1363,6 @@ drawing the real screen once did (33 ms at the first real open; details below). 
   Cold first open 83-150 ms; a warm blur-heavy scene keeps p50/p95/p99 at 16.7/16.7/16.8 ms
   with the same 3D load (Performance counter `GPU Engine 3D`), so unoptimised shaders cost
   nothing measurable there. Not measured on Intel or AMD.
-- **First-launch preparation** (`host_api::Prepare`, `game_rules::gpu_cache_cold`): a game
-  that calls `prepare()` from `@drincs/roves-api/startup` gets `"prepare": true` in
-  `game/roves-game.json` (roves-cli finds the call in the build). When the GPU caches are
-  cold (no `GPUPersistentCache`/`GrShaderCache` entries, or the `roves-prepared` marker in the
-  cache directory names another CEF build) `core/prepare_needed` answers `true`; the startup
-  screen then stays over the released game, and input waits, until the page calls
-  `core/prepared` or `PREPARE_HOLD_CAP` (10 s) passed since the release. The marker is
-  written then, so a game that never calls `prepared` costs the cap once. Under the startup
-  screen the game draws its heavy screens for real (open the settings, wait two frames, close
-  them), which compiles exactly the pipelines they need. A driver update also invalidates
-  Chromium's cache but is not detected. The macOS and Linux players answer `false` for now.
-
-Measured 2026-12-01 with the CI-built player (NVIDIA, 60 Hz, visual-novel-template settings
-dialog, longest frame of the first open, 3 launches each from a deleted profile): v0.9.3
-167-200 ms; faster compiles 83-133 ms; faster compiles plus a preparation that opens and
-closes the dialog under the startup screen 33 ms (the same as the second open), for 1.4 s
-more startup screen on that launch only. Later launches do not prepare (`needed=false`);
-their first open is 67 ms, mostly the game's own React render of the dialog (a script long
-animation frame of 62-78 ms), as with v0.9.3 (50-117 ms).
-
-Log lines: `startup prepare declared=<bool> gpu-cache-cold=<bool> needed=<bool>` and, after a
-preparation, `startup prepare ended reason=<done|timeout> held_ms=<n>` then
-`startup prepare marker-written=<bool>`.
 
 **Why the player cannot warm the shaders from the game's CSS (measured 2026-12-01/02, same
 NVIDIA machine, cold profile, 3 launches each).** A second windowless browser, created before
@@ -1387,10 +1381,9 @@ them but not reliably (67-200 ms): a pipeline key holds more than its label (til
 clip kind), so a page drawn from outside the game can only guess. The hidden browser was
 removed; the exact solution needs Skia's serialized pipeline keys
 (`ContextOptions::fPipelineCachingCallback`, `PrecompileContext::precompile`), which Chromium
-does not expose to embedders (see the custom CEF plan in `TODO.md`). About 70 ms of the first
-open is the game's own first React render of the dialog, which `prepare()` also warms.
+does not expose to embedders (see the custom CEF plan in `TODO.md`). 
 
-### Graphite pipeline keys (Roves CEF build, measured 2026-12-10: not used)
+### Graphite pipeline keys (Roves CEF build)
 
 The Roves CEF build (fork `gpu/command_buffer/service/roves_pipeline_keys.{h,cc}`) exposes
 Skia's serialized pipeline keys through two Chromium switches, which the player lets through
@@ -1403,13 +1396,23 @@ to CEF unchanged (`app.rs`, they are not player options):
   the first frame needs them; the log gets `Roves: precompiled <n> of <total> Graphite
   pipelines in <ms> ms`. Keys from another Chromium/Skia version are skipped.
 
-Neither is used by the packaged player. Measured on the Roves CEF package without the
-BackupRefPtr instance tracer (visual-novel-template, first open of the settings dialog, cold
-cache, 3 launches each): 25 of 27 recorded pipelines precompile in 250-349 ms, the longest
-frame goes from 117-217 ms to 83-117 ms, but a second long frame appears and the long
-animation frames (107-231 ms, the page's own main-thread work) stay. The total stall does
-not shrink, so the player does not ship or precompile keys; `prepare()` remains the way to
-warm up a screen.
+Not used by the packaged player yet. Keys recorded on the real flow remove the GPU stall of
+cause 2 above; precompiling the game's own effects from `game/roves-effects.json` (written by
+roves-cli) without a recording is being built in the Roves CEF build.
+
+## Startup preparation (`prepare()`, changed 2026-12-10)
+
+`host_api::Prepare`: a game that calls `prepare()` from `@drincs/roves-api/startup` gets
+`"prepare": true` in `game/roves-game.json` (roves-cli finds the call in the build). At every
+launch `core/prepare_needed` answers `true` for such a game; the startup screen then stays
+over the released game, and input waits, until the page calls `core/prepared` or
+`PREPARE_HOLD_CAP` (10 s) passed since the release. The game uses it for its own startup work
+(downloading assets, loading data). Until 2026-12-10 it ran only on a cold GPU cache, with a
+`roves-prepared` marker in the cache directory; both were removed. The macOS and Linux players
+answer `false` for now.
+
+Log lines: `startup prepare declared=<bool>` and, after a preparation,
+`startup prepare ended reason=<done|timeout> held_ms=<n>`.
 
 ## Pipeline
 
