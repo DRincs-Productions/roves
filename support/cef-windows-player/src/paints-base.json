@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "cases": [
+    {
+      "paint": "solid",
+      "blend": ["Src", "SrcOver"],
+      "draw": ["non_aa_fill_rect", "analytic_rrect", "per_edge_aa_quad", "bitmap_text_mask", "non_simple_shape"],
+      "clip": true,
+      "pass": ["bgra_d", "rgba_d", "bgra_ds_msaa"]
+    },
+    {
+      "paint": "image",
+      "blend": ["Src", "SrcOver"],
+      "draw": ["non_aa_fill_rect", "analytic_rrect", "per_edge_aa_quad"],
+      "pass": ["bgra_d", "rgba_d", "bgra_ds_msaa"]
+    },
+    {
+      "paint": "image",
+      "color_filter": "blend",
+      "blend": ["SrcOver"],
+      "draw": ["non_aa_fill_rect"],
+      "pass": ["bgra_d"]
+    },
+    {
+      "paint": "image",
+      "blend": ["Multiply"],
+      "draw": ["non_aa_fill_rect"],
+      "pass": ["rgba_d"]
+    }
+  ]
+}

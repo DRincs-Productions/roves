@@ -1396,9 +1396,28 @@ to CEF unchanged (`app.rs`, they are not player options):
   the first frame needs them; the log gets `Roves: precompiled <n> of <total> Graphite
   pipelines in <ms> ms`. Keys from another Chromium/Skia version are skipped.
 
-Not used by the packaged player yet. Keys recorded on the real flow remove the GPU stall of
-cause 2 above; precompiling the game's own effects from `game/roves-effects.json` (written by
-roves-cli) without a recording is being built in the Roves CEF build.
+Not used by the packaged player: keys recorded on the real flow remove the GPU stall of cause
+2 above, but need a recording on the same kind of machine. The player uses paint
+descriptions instead:
+
+- `--roves-precompile-paints=<file>` (Roves CEF build, fork change 16): a JSON list of paint
+  cases (paint, Skia blend modes, draw types, analytic clip, render passes) that the GPU process
+  hands to Skia's `Precompile` before the game draws, as Chromium's `graphite_precompile.cc`
+  does for its own list. The log gets `Roves: precompiled <n> of <total> paint cases in <ms>
+  ms`; an official CEF build ignores the switch.
+- In game mode the player writes `roves-paints.json` to the CEF cache directory at every
+  launch and passes it (`precompile_paints` in `app.rs`, cases in `paints.rs`): the base cases
+  of `src/paints-base.json` (the UI primitives of the 36 pipeline labels recorded on the
+  first open of the visual-novel-template settings dialog: solid and image paints, text,
+  rounded rects, quads, tessellated paths, with and without analytic clip, in BGRA, RGBA and
+  4x MSAA tiles) plus one case per distinct CSS effect of `game/roves-effects.json` (blurs,
+  shadows, gradients, masks, blend modes, clip paths). Log line: `precompile paints
+  effects-file=<bool> effect-cases=<n> written=<bool>`.
+- `--roves-precompile-paints=<file>` given on the player's command line replaces that file,
+  to tune the cases without rebuilding the player.
+
+Being measured: pipelines still compiled on demand during the first open, the frames of the
+opening animation, and the time and memory of the precompilation.
 
 ## Startup preparation (`prepare()`, changed 2026-12-10)
 

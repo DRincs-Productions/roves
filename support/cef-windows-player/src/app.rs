@@ -340,6 +340,9 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         "enable-features".to_owned(),
         Some(GRAPHITE_FAST_SHADERS.to_owned()),
     ));
+    if let Some(game) = options.game.as_ref().filter(|_| !options.paints_given) {
+        precompile_paints(&log, &options.cache_dir, &game.dir, &mut config);
+    }
     if options.game.is_some() {
         for (name, value) in crate::game_rules::single_document_switches() {
             config
@@ -603,6 +606,33 @@ fn stop_server(log: &Log, server: Option<Server>) {
 }
 
 /// The CEF build the bindings were generated for (`154.0.34+g14c5a08+chromium-154.0.8037.98`).
+/// Roves CEF build (README "First-use GPU stalls"): writes the paints file for this game
+/// (base cases plus its CSS effects) to the CEF cache directory and names it to Chromium,
+/// whose GPU process precompiles every case before the game draws. An official CEF build
+/// ignores the switch.
+fn precompile_paints(
+    log: &Log,
+    cache_dir: &std::path::Path,
+    game_dir: &std::path::Path,
+    config: &mut CefRuntimeConfig,
+) {
+    let effects = std::fs::read_to_string(game_dir.join(crate::paints::EFFECTS_FILE)).ok();
+    let (text, effect_cases) = crate::paints::paints(effects.as_deref());
+    let path = cache_dir.join("roves-paints.json");
+    let written = std::fs::create_dir_all(cache_dir).and_then(|()| std::fs::write(&path, text));
+    log.line(format_args!(
+        "precompile paints effects-file={} effect-cases={effect_cases} written={}",
+        effects.is_some(),
+        written.is_ok()
+    ));
+    if written.is_ok() {
+        config.command_line_switches.push((
+            "roves-precompile-paints".to_owned(),
+            Some(path.display().to_string()),
+        ));
+    }
+}
+
 fn cef_version() -> String {
     std::ffi::CStr::from_bytes_with_nul(cef::sys::CEF_VERSION)
         .map_or_else(|_| "unknown".into(), |v| v.to_string_lossy().into_owned())
@@ -665,6 +695,9 @@ struct Options {
     /// Game mode only: the optional local MCP bridge (README "Local MCP bridge"). `None`
     /// (default) opens no pipe, publishes no session and leaves the DevTools channel off.
     mcp: Option<crate::mcp::Source>,
+    /// `--roves-precompile-paints=<file>` given (Roves CEF build): Chromium reads that file and
+    /// the player writes none (README "First-use GPU stalls").
+    paints_given: bool,
 }
 
 /// A fresh per-run directory `%TEMP%\<root>\run-<unix ms>-<pid>` (absolute).
@@ -861,6 +894,7 @@ impl Options {
             clean_cache: false,
             error_dialog: true,
             mcp: None,
+            paints_given: false,
         };
         let mut mcp_switch = false;
         let mut game_dir = None;
@@ -896,6 +930,9 @@ impl Options {
                 // Chromium reads them from this command line and the GPU process gets them
                 // from `gpu_process_host.cc`; the player only lets them through.
                 "record-pipeline-keys" | "precompile-pipeline-keys" if !value.is_empty() => {},
+                // Roves CEF build: replaces the paints file the player writes (README "First-use
+                // GPU stalls"), to tune the cases without rebuilding the player.
+                "precompile-paints" if !value.is_empty() => options.paints_given = true,
                 "port" => {
                     port = Some(
                         value
