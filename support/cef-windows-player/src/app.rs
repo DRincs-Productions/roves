@@ -606,23 +606,27 @@ fn stop_server(log: &Log, server: Option<Server>) {
 }
 
 /// The CEF build the bindings were generated for (`154.0.34+g14c5a08+chromium-154.0.8037.98`).
-/// Roves CEF build (README "First-use GPU stalls"): writes the paints file for this game
-/// (base cases plus its CSS effects) to the CEF cache directory and names it to Chromium,
-/// whose GPU process precompiles every case before the game draws. An official CEF build
-/// ignores the switch.
+/// Roves CEF build (README "First-use GPU stalls"): only for a game packaged with
+/// `roves-effects.json` (opt-in at build time), writes the paints file (base cases plus the
+/// game's CSS effects) to the CEF cache directory and names it to Chromium, whose GPU process
+/// precompiles every case before the game draws. Without the file nothing is precompiled: the
+/// base cases alone gave no measurable gain and cost GPU-process CPU at every launch. An
+/// official CEF build ignores the switch.
 fn precompile_paints(
     log: &Log,
     cache_dir: &std::path::Path,
     game_dir: &std::path::Path,
     config: &mut CefRuntimeConfig,
 ) {
-    let effects = std::fs::read_to_string(game_dir.join(crate::paints::EFFECTS_FILE)).ok();
-    let (text, effect_cases) = crate::paints::paints(effects.as_deref());
+    let Ok(effects) = std::fs::read_to_string(game_dir.join(crate::paints::EFFECTS_FILE)) else {
+        log.line(format_args!("precompile paints effects-file=false"));
+        return;
+    };
+    let (text, effect_cases) = crate::paints::paints(Some(effects.as_str()));
     let path = cache_dir.join("roves-paints.json");
     let written = std::fs::create_dir_all(cache_dir).and_then(|()| std::fs::write(&path, text));
     log.line(format_args!(
-        "precompile paints effects-file={} effect-cases={effect_cases} written={}",
-        effects.is_some(),
+        "precompile paints effects-file=true effect-cases={effect_cases} written={}",
         written.is_ok()
     ));
     if written.is_ok() {

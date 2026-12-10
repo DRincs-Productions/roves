@@ -1406,14 +1406,18 @@ descriptions instead:
   hands to Skia's `Precompile` before the game draws, as Chromium's `graphite_precompile.cc`
   does for its own list. The log gets `Roves: precompiled <n> of <total> paint cases in <ms>
   ms`; an official CEF build ignores the switch.
-- In game mode the player writes `roves-paints.json` to the CEF cache directory at every
-  launch and passes it (`precompile_paints` in `app.rs`, cases in `paints.rs`): the base cases
+- In game mode, only when the package has `game/roves-effects.json` (roves-cli
+  `--precompile-effects`, roves-action `precompile-effects`, Packmaster's "Precompiled
+  effects" switch, all off by default; user decision 2026-12-10, after the measurements
+  below), the player writes `roves-paints.json` to the CEF cache directory at every launch
+  and passes it (`precompile_paints` in `app.rs`, cases in `paints.rs`): the base cases
   of `src/paints-base.json` (the UI primitives of the 36 pipeline labels recorded on the
   first open of the visual-novel-template settings dialog: solid and image paints, text,
   rounded rects, quads, tessellated paths, with and without analytic clip, in BGRA, RGBA and
   4x MSAA tiles) plus one case per distinct CSS effect of `game/roves-effects.json` (blurs,
   shadows, gradients, masks, blend modes, clip paths). Log line: `precompile paints
-  effects-file=<bool> effect-cases=<n> written=<bool>`.
+  effects-file=true effect-cases=<n> written=<bool>`, or `precompile paints effects-file=false`
+  when the game has no such file (nothing precompiled).
 - `--roves-precompile-paints=<file>` given on the player's command line replaces that file,
   to tune the cases without rebuilding the player.
 

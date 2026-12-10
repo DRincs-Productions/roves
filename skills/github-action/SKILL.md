@@ -97,6 +97,7 @@ Upload it with `actions/upload-artifact`, not to the public release.
 | `steam` | `'true'`: Steam package (Steamworks library included). |
 | `enable-mcp` | `'true'`: MCP development package (never ship). |
 | `content-layout` | `archive` (default) or `files`. |
+| `precompile-effects` | `'true'`: the Windows player precompiles the game's CSS effects at every launch (CPU cost each launch; only for heavy effects). Default `'false'`. |
 | `compression-level` | `0` (default, fastest in game) to `9` (smallest download). |
 | `max-archive-size` | Largest asset archive, e.g. `300MB`. |
 | `mods` | `'false'`: no third-party mods (official DLC still load). Empty: the game's `package.json` decides. |
