@@ -1341,7 +1341,8 @@ cache directory), and deleting only those directories brings the stall back.
    134 ms of forced style and layout): the animation has ended before the first frame with the
    dialog. The Roves CEF build fixes this (fork `ROVES_CHANGES.md`, zero blur and zero drop
    shadow do not move pixels); with the same keyframes without `filter` the animation ran on
-   the compositor through the main-thread work.
+   the compositor through the main-thread work. Verified with `roves-package-chrome-windows-30`
+   (the CI's pin): the original keyframes animate on the compositor, 7-8 frames in 100 ms.
 2. On the compositor the GPU process still waits 25-45 ms in `CommandBuffer::addRenderPass`
    for pipelines compiled on first use: 4-6 frames drawn during the 100 ms animation, one gap
    of 43-76 ms. With the pipeline keys recorded on this flow and precompiled (33 of 35), 6-7
@@ -1416,8 +1417,13 @@ descriptions instead:
 - `--roves-precompile-paints=<file>` given on the player's command line replaces that file,
   to tune the cases without rebuilding the player.
 
-Being measured: pipelines still compiled on demand during the first open, the frames of the
-opening animation, and the time and memory of the precompilation.
+Measured 2026-12-10 (`roves-package-chrome-windows-30`, this player at `ace51f3b4f1`,
+visual-novel-template without `roves-effects.json`, so the 4 base cases only, fresh cache per
+run, same NVIDIA PC): with the cause 1 fix the original `enter` animation runs on the compositor
+at the first open, 7-8 frames in its 100 ms, largest gap 24-33 ms, **with or without** the
+paint cases. The base set takes 2.4 s cold (0.6 s with a warm cache) on GPU-process background
+tasks, about 5 s of CPU time and 2-11 MB of GPU-process memory; on this screen it gave no
+measurable gain. The GPU driver's own shader cache was warm in these runs.
 
 ## Startup preparation (`prepare()`, changed 2026-12-10)
 

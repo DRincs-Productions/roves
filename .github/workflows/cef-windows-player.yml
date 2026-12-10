@@ -76,7 +76,7 @@ jobs:
       # The Roves CEF build (DRincs-Productions/cef release tag, the cef-rs zip of the fork)
       # the player is built and gated against, instead of the official CEF 154 that
       # cef-dll-sys downloads. Empty means the official CEF.
-      ROVES_CEF_PACKAGE_TAG: roves-package-chrome-windows-24
+      ROVES_CEF_PACKAGE_TAG: roves-package-chrome-windows-30
       # Single opt-in for the MCP-enabled development package (packaged MCP smoke + upload),
       # used by both steps below. Three sources: the manual input enable-mcp=true
       # (workflow_dispatch, default false), a release.yml call (workflow_call input
