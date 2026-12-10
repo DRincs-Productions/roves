@@ -58,7 +58,7 @@ jobs:
       # fork) the gate is built against, instead of the official CEF 154 that cef-dll-sys
       # downloads. Empty means the official CEF (until the fork's package for this
       # platform passes the gate).
-      ROVES_CEF_PACKAGE_TAG: ''
+      ROVES_CEF_PACKAGE_TAG: roves-package-chrome-linux-26
     steps:
       - uses: actions/checkout@v4
         with:
