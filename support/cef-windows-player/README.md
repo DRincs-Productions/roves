@@ -1390,7 +1390,7 @@ removed; the exact solution needs Skia's serialized pipeline keys
 does not expose to embedders (see the custom CEF plan in `TODO.md`). About 70 ms of the first
 open is the game's own first React render of the dialog, which `prepare()` also warms.
 
-### Graphite pipeline keys (Roves CEF build, 2026-12-09, being measured)
+### Graphite pipeline keys (Roves CEF build, measured 2026-12-10: not used)
 
 The Roves CEF build (fork `gpu/command_buffer/service/roves_pipeline_keys.{h,cc}`) exposes
 Skia's serialized pipeline keys through two Chromium switches, which the player lets through
@@ -1403,8 +1403,13 @@ to CEF unchanged (`app.rs`, they are not player options):
   the first frame needs them; the log gets `Roves: precompiled <n> of <total> Graphite
   pipelines in <ms> ms`. Keys from another Chromium/Skia version are skipped.
 
-Neither is used by the packaged player yet; whether it should precompile a file shipped with
-the game depends on the measurements of the first open.
+Neither is used by the packaged player. Measured on the Roves CEF package without the
+BackupRefPtr instance tracer (visual-novel-template, first open of the settings dialog, cold
+cache, 3 launches each): 25 of 27 recorded pipelines precompile in 250-349 ms, the longest
+frame goes from 117-217 ms to 83-117 ms, but a second long frame appears and the long
+animation frames (107-231 ms, the page's own main-thread work) stay. The total stall does
+not shrink, so the player does not ship or precompile keys; `prepare()` remains the way to
+warm up a screen.
 
 ## Pipeline
 
