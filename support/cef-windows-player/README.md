@@ -1195,7 +1195,8 @@ the Page domain is enabled (MCP-enabled launches only, for the document-start ma
 events are dropped). The sandbox (bootstrap broker, sandboxed renderers) and the origin policy
 (off-origin commit = FAIL and close; popups refused) are unchanged: an expression that
 navigates away still trips the origin check. `evaluate_script` can change game state: it is
-a trusted development command. Never ship an MCP-enabled package to players.
+a command for trusted local clients. MCP is recommended for testing and can also be enabled
+in desktop game releases.
 
 **Chromium reference** (`support/chromium-reference` at `f2700724f59f`, sparse checkout of
 the three files below for this change). `content/browser/devtools/devtools_pipe_handler.cc`
@@ -1687,7 +1688,7 @@ A publish job (only when all three succeed) turns their artifacts into the relea
 `roves_shell_macos_mcp.zip` (the gate's `ditto` zip of the `.app`), `roves_shell_linux.zip`,
 `roves_shell_linux_steam.zip`, `roves_shell_linux_mcp.zip` (Info-ZIP with unix modes and
 symlinks; `chrome-sandbox` ships 0755, see the Linux gate README "Running elsewhere") and
-`SHA256SUMS.txt`. The three `_mcp` packages are the development-only MCP-enabled packages
+`SHA256SUMS.txt`. The three `_mcp` packages are the MCP-enabled packages
 ("Local MCP bridge"): `mcp/enabled`, `mcp/server.mjs` and its installed SDK must be present
 in them (macOS: under `Contents/Resources`) and `mcp` absent from every other zip. Before
 publishing it checks each zip's layout and the Windows packages against their own

@@ -8,7 +8,7 @@ Linux) and writes a session record with a random token into a per-user directory
 
 - Package it with the CLI: `roves bundle -c dist --enable-mcp -n my-game_mcp`. The package
   contains `mcp/server.mjs` with its dependencies and a marker that turns the bridge on.
-  Never ship it to players.
+  Recommended for testing, and available for desktop releases that support agent play.
 - Windows only, without packaging: run any player as
   `play.exe --roves-game-dir=<absolute dist path> --roves-mcp`.
 

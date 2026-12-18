@@ -23,8 +23,8 @@ workflows.
   `windows-latest`, `macos-latest`, `ubuntu-latest` for the three desktop packages.
 - Ship the `archive-path` zip. `bundle-dir` is the unzipped folder, for tests.
 - Give each job a distinct `artifact-name` (it names the zip and the folder inside it).
-- `enable-mcp: 'true'` makes a development package an AI agent can drive: never upload it to a
-  public release. It cannot be combined with `steam`.
+- `enable-mcp: 'true'` builds a desktop package an AI agent can drive. MCP is recommended
+  for testing and can also be enabled in releases. It cannot be combined with `steam`.
 - Uploading to a Release needs `permissions: contents: write`.
 
 ## Release on a version tag (the wiki example)
@@ -95,7 +95,7 @@ Upload it with `actions/upload-artifact`, not to the public release.
 | `content-dir` | Built game folder with `index.html` (required). |
 | `icon-png` / `icon-ico` | Project icon (PNG 16-2048 px; `.ico` for `play.exe`). Default: `icon.png` in the build. |
 | `steam` | `'true'`: Steam package (Steamworks library included). |
-| `enable-mcp` | `'true'`: MCP development package (never ship). |
+| `enable-mcp` | `'true'` enables MCP for a desktop playtest or release. |
 | `content-layout` | `archive` (default) or `files`. |
 | `precompile-effects` | `'true'`: the Windows player precompiles the game's CSS effects at every launch (CPU cost each launch; only for heavy effects). Default `'false'`. |
 | `compression-level` | `0` (default, fastest in game) to `9` (smallest download). |
