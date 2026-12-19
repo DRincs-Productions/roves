@@ -2372,7 +2372,8 @@ jobs:
           git submodule update --init --depth 1 roves-api
           if ($LASTEXITCODE -ne 0) { Write-Output '::error::roves-api submodule checkout failed'; exit 1 }
           Push-Location roves-api
-          npm ci --no-audit --no-fund; $code = $LASTEXITCODE
+          # roves-api keeps no lockfile (its own CI installs the same way).
+          npm install --no-audit --no-fund; $code = $LASTEXITCODE
           if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
           Pop-Location
           if ($code -ne 0) { Write-Output '::error::roves-api build failed'; exit 1 }
