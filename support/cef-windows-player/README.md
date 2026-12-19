@@ -1433,7 +1433,7 @@ paint cases. The base set takes 2.4 s cold (0.6 s with a warm cache) on GPU-proc
 tasks, about 5 s of CPU time and 2-11 MB of GPU-process memory; on this screen it gave no
 measurable gain. The GPU driver's own shader cache was warm in these runs.
 
-## Custom startup screen (`--splash`, implemented 2026-12-18, not yet run in CI)
+## Custom startup screen (`--splash`, implemented 2026-12-18)
 
 A game packaged with roves-cli `--splash <module>` carries `game/roves-splash/` (the module
 bundled by esbuild with its assets) and a `splash` entry in `game/roves-game.json`:
@@ -1472,6 +1472,13 @@ are in `@drincs/roves-api/splash` and the wiki page "splash".
 - **macOS/Linux**: the same contract through the shared host API and
   `cef-macos-gate/src/startup_screen.rs` (`Look::Custom`, `CustomSplash`), with
   `prepare_needed` still `false` there.
+
+Verified 2026-12-19 on Windows with the visual-novel-template packaged by the local CLI
+(`--splash`, `native: roves`, `holdNative: true`, an icon and a logo animated in with the Web
+Animations API and out before `finish`) on the CI player of `4a3dfc95867`: log order `splash
+declared` -> `splash attached after_ms=718` -> `load-end` -> `splash native release` -> `splash
+native hidden reason=frame` -> `startup released` -> `splash finished reason=done
+elapsed_ms=5875`, with window captures of the three phases (Roves screen, custom overlay, game).
 
 Libraries (evaluated 2026-12-18): **esbuild** adopted in roves-cli (MIT, maintained; bundles
 TS and imports, copies assets with hashed names, no code of ours for "images in the
