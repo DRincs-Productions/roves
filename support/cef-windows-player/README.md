@@ -1480,6 +1480,20 @@ declared` -> `splash attached after_ms=718` -> `load-end` -> `splash native rele
 native hidden reason=frame` -> `startup released` -> `splash finished reason=done
 elapsed_ms=5875`, with window captures of the three phases (Roves screen, custom overlay, game).
 
+CI gate (mods job of `cef-windows-player.yml`, `splash-fixture/test-splash.ps1`): roves-cli at
+the submodule pointer bundles the fixture's two modules with `--splash` against the shell-only
+zip of the tested package, roves-api at its pointer as the runtime. `splash-held.js` (native
+`roves`, `holdNative`, released by the module) and `splash-background.js` (native colour with
+the bar) each run once: the log must show the declared mode, `splash attached`, `splash native
+hidden`, the module's overlay (shadow root, imported SVG decoded at 240x120), a click
+dispatched during the overlay not reaching the game and one after `finish` reaching it, and
+`splash finished reason=done`, in contract order.
+
+Seen 2026-12-19: a splash icon vectorized into ~150,000 SVG paths kept the page busy
+rasterizing, so the native screen left 3 s after `release` (`hidden ... generation=95`), when
+the entrance animation was already over. roves-api 0.13.1 makes `release()` resolve after the
+swap frame; the wiki and the `roves-splash` skill tell developers to pre-draw heavy images.
+
 Libraries (evaluated 2026-12-18): **esbuild** adopted in roves-cli (MIT, maintained; bundles
 TS and imports, copies assets with hashed names, no code of ours for "images in the
 package"); SDL3's PNG loader reused for the native image (already used for the window icon,

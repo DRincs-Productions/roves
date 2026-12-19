@@ -32,6 +32,8 @@ on:
       - '.github/workflows/cef-windows-player.yml'
       # roves-cli (submodule pointer): packs the game content and runs the mods job.
       - 'roves-cli'
+      # roves-api (submodule pointer): the splash runtime bundled by the splash gate.
+      - 'roves-api'
       - '.github/release/shell_only_windows.py'
       - '.github/release/write_licenses.py'
   workflow_dispatch:
@@ -2364,24 +2366,53 @@ jobs:
           if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
           Pop-Location
           if ($code -ne 0) { Write-Output '::error::roves-cli build failed'; exit 1 }
-      - name: mods and DLC (roves mod create/pack/check, bundle --dlc and --no-mods, WARP)
+      - name: build roves-api (splash runtime)
+        shell: pwsh
+        run: |
+          git submodule update --init --depth 1 roves-api
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::roves-api submodule checkout failed'; exit 1 }
+          Push-Location roves-api
+          npm ci --no-audit --no-fund; $code = $LASTEXITCODE
+          if ($code -eq 0) { npm run build; $code = $LASTEXITCODE }
+          Pop-Location
+          if ($code -ne 0) { Write-Output '::error::roves-api build failed'; exit 1 }
+      - name: shell-only player zip (the package without its game, as released)
+        id: shell
         shell: pwsh
         run: |
           $package = Join-Path $env:RUNNER_TEMP 'vn-package\visual-novel-template-roves-cef'
           if (-not (Test-Path -LiteralPath (Join-Path $package 'play.exe'))) { Write-Output "::error::no play.exe in $package"; exit 1 }
+          $shell = Join-Path $env:RUNNER_TEMP 'cef-mods-shell'
+          Copy-Item -LiteralPath $package -Destination $shell -Recurse
+          python -I .github/release/shell_only_windows.py $shell
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error::shell_only_windows.py failed'; exit 1 }
+          Compress-Archive -Path (Join-Path $shell '*') -DestinationPath "$shell.zip"
+          "zip=$shell.zip" >> $env:GITHUB_OUTPUT
+      - name: mods and DLC (roves mod create/pack/check, bundle --dlc and --no-mods, WARP)
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'vn-package\visual-novel-template-roves-cef'
           # The game project as roves-cli sees it: the template's package.json, package-lock.json
           # (the versions of the libraries the game shares with mods) and its dist.
           $project = Join-Path $env:RUNNER_TEMP 'vn-project'
           New-Item -ItemType Directory -Force $project | Out-Null
           Copy-Item -LiteralPath 'visual-novel-template/package.json', 'visual-novel-template/package-lock.json' -Destination $project
           Copy-Item -LiteralPath (Join-Path $package 'game') -Destination (Join-Path $project 'dist') -Recurse
-          $shell = Join-Path $env:RUNNER_TEMP 'cef-mods-shell'
-          Copy-Item -LiteralPath $package -Destination $shell -Recurse
-          python -I .github/release/shell_only_windows.py $shell
-          if ($LASTEXITCODE -ne 0) { Write-Output '::error::shell_only_windows.py failed'; exit 1 }
-          Compress-Archive -Path (Join-Path $shell '*') -DestinationPath "$shell.zip"
-          & ./support/cef-windows-player/mods-fixture/test-mods.ps1 -ShellZip "$shell.zip" `
+          & ./support/cef-windows-player/mods-fixture/test-mods.ps1 -ShellZip '${{ steps.shell.outputs.zip }}' `
             -Game $project -RovesCli roves-cli -Out (Join-Path $env:RUNNER_TEMP 'cef-mods')
+          exit $LASTEXITCODE
+      # Custom startup screen (README "Custom startup screen"): roves bundle --splash with the
+      # two modules of support/cef-windows-player/splash-fixture (native Roves screen held and
+      # released by the module; native solid colour replaced at the overlay's first frame),
+      # roves-api at this commit's submodule as the splash runtime. Each package runs once and
+      # the log must show the splash lines in order, the module's overlay (shadow root, imported
+      # image decoded), a click blocked while the overlay is up and let through after finish.
+      - name: custom startup screen (roves bundle --splash, two native modes, WARP)
+        if: (success() || failure()) && steps.shell.outcome == 'success'
+        shell: pwsh
+        run: |
+          & ./support/cef-windows-player/splash-fixture/test-splash.ps1 -ShellZip '${{ steps.shell.outputs.zip }}' `
+            -RovesCli roves-cli -RovesApi roves-api -Out (Join-Path $env:RUNNER_TEMP 'cef-splash')
           exit $LASTEXITCODE
       - name: upload the mods and DLC package
         if: success() || failure()
@@ -2391,5 +2422,6 @@ jobs:
           path: |
             ${{ runner.temp }}/cef-mods/bundle/vnt-mods
             ${{ runner.temp }}/cef-mods/player-*.log
+            ${{ runner.temp }}/cef-splash/player-*.log
           if-no-files-found: warn
           retention-days: 14

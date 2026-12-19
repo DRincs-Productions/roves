@@ -65,7 +65,7 @@ Rules:
 | `gameLoaded` | Page `load`. |
 | `gameReady` | Loaded and, when the game uses `prepare()` (`@drincs/roves-api/startup`), prepared. |
 | `info` | `{ game: { name, version }, system, nativeMode, locale, inRoves }` |
-| `native.release()` / `native.show({ screen: "configured"\|"roves", bar })` / `native.hide()` | Drive the player-drawn screen. |
+| `native.release()` / `native.show({ screen: "configured"\|"roves", bar })` / `native.hide()` | Drive the player-drawn screen. Each resolves once the swap frame is drawn (roves-api 0.13.1+), so start the entrance animation after `await ctx.native.release()`. |
 | `wait(ms)` | Timer promise. |
 | `finish({ fadeMs })` | End the splash with a fade; returning from `show` ends it without one. |
 | `signal` | Aborted when the splash ends. |
@@ -92,6 +92,17 @@ roves bundle -c dist --splash ./splash.ts
 | `--splash needs the player v0.10.1 or later` | Use a newer `--shell-version` (or the default pin). |
 | `--splash needs the game's package.json` | Pass `--project-dir`. |
 | unknown `mode` / missing `image` / invalid `background` | Use `roves`, `background` or `image`; colour as `#rrggbb`. |
+
+## Smooth animations
+
+- Decode images and draw heavy ones while the native screen covers the loading, before
+  `release()`; animate only `transform`/`opacity`.
+- A huge SVG (a picture vectorized into tens of thousands of paths) is re-rasterized while it
+  scales and blocks the frames for seconds: the native screen then leaves after the
+  entrance animation is over ("no animation" reports). Use PNG/WebP, or draw the SVG once
+  into a `<canvas>` (`drawImage` at `cssWidth * devicePixelRatio`) and animate the canvas.
+- In the player log, `splash native hidden reason=frame generation=<n>` far above the
+  generation of `splash native release` means the page was not producing frames.
 
 ## Runtime limits
 
