@@ -97,6 +97,7 @@ Upload it with `actions/upload-artifact`, not to the public release.
 | `steam` | `'true'`: Steam package (Steamworks library included). |
 | `enable-mcp` | `'true'` enables MCP for a desktop playtest or release. |
 | `content-layout` | `archive` (default) or `files`. |
+| `splash` | Path of a JS/TS startup-screen module (`defineSplash`, `@drincs/roves-api/splash`), passed as `roves bundle --splash`. Desktop only. See the `roves-splash` skill. |
 | `precompile-effects` | `'true'`: the Windows player precompiles the game's CSS effects at every launch (CPU cost each launch; only for heavy effects). Default `'false'`. |
 | `compression-level` | `0` (default, fastest in game) to `9` (smallest download). |
 | `max-archive-size` | Largest asset archive, e.g. `300MB`. |

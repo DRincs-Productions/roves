@@ -153,6 +153,80 @@ pub struct Game {
     /// The game does its startup work under the startup screen at every launch
     /// (`roves-game.json` `prepare`, README "Startup preparation").
     pub prepare: bool,
+    /// The custom startup screen (`roves-game.json` `splash`, README "Custom startup screen").
+    pub splash: Option<GameSplash>,
+}
+
+/// Native screen of a custom startup screen, before Chromium painted anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplashMode {
+    /// The Roves logo, wordmark and loading bar.
+    Roves,
+    /// A solid colour.
+    Background,
+    /// The developer's PNG, centred on the colour.
+    Image,
+}
+
+impl SplashMode {
+    pub fn token(self) -> &'static str {
+        match self {
+            SplashMode::Roves => "roves",
+            SplashMode::Background => "background",
+            SplashMode::Image => "image",
+        }
+    }
+}
+
+/// `roves-game.json` `splash`, written by `roves bundle --splash`. Read leniently: the game
+/// runs without its custom startup screen rather than refusing the whole file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameSplash {
+    /// The module the page loads, relative to the game root (`roves-splash/splash.js`).
+    pub module: String,
+    pub mode: SplashMode,
+    /// `background`/`image` colour, RGB.
+    pub background: [u8; 3],
+    /// `image`: the PNG, relative to the game root (a loose file, also with packed content).
+    pub image: Option<String>,
+    /// The Roves loading bar under a `background`/`image` screen.
+    pub bar: bool,
+    /// The native screen stays until the page releases it.
+    pub hold: bool,
+}
+
+impl GameSplash {
+    fn parse(value: &Value) -> Option<GameSplash> {
+        let module = value["module"].as_str().filter(|m| valid_inner_path(m))?;
+        let native = &value["native"];
+        let image = native["image"]
+            .as_str()
+            .filter(|i| valid_inner_path(i))
+            .map(str::to_owned);
+        let mode = match native["mode"].as_str() {
+            Some("background") => SplashMode::Background,
+            Some("image") if image.is_some() => SplashMode::Image,
+            _ => SplashMode::Roves,
+        };
+        Some(GameSplash {
+            module: module.to_owned(),
+            mode,
+            background: native["background"]
+                .as_str()
+                .and_then(parse_hex_color)
+                .unwrap_or([0, 0, 0]),
+            image,
+            bar: native["bar"].as_bool().unwrap_or(false),
+            hold: value["hold"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+/// `#rrggbb` -> RGB.
+pub fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#').filter(|h| h.len() == 6)?;
+    let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
 /// One shared library of `roves-game.json`.
@@ -237,6 +311,10 @@ impl Game {
             dlc,
             shared,
             prepare: json["prepare"].as_bool().unwrap_or(false),
+            splash: json
+                .get("splash")
+                .filter(|s| s.is_object())
+                .and_then(GameSplash::parse),
         })
     }
 }
@@ -1014,6 +1092,43 @@ mod tests {
                 .unwrap()
                 .prepare
         );
+        let splash = |json: &str| {
+            Game::parse(&format!(
+                r#"{{"format":1,"name":"g","version":"1.0.0","splash":{json}}}"#
+            ))
+            .unwrap()
+            .splash
+        };
+        assert_eq!(
+            splash(
+                r##"{"module":"roves-splash/splash.js","native":{"mode":"image","image":"roves-splash/native.png","background":"#102030","bar":true},"hold":true}"##
+            ),
+            Some(GameSplash {
+                module: "roves-splash/splash.js".into(),
+                mode: SplashMode::Image,
+                background: [0x10, 0x20, 0x30],
+                image: Some("roves-splash/native.png".into()),
+                bar: true,
+                hold: true,
+            })
+        );
+        // Lenient: an unknown mode or an image mode without its image is the Roves screen, a
+        // module outside the game is no splash, and the game file still parses.
+        for json in [
+            r#"{"module":"s.js","native":{"mode":"video"}}"#,
+            r#"{"module":"s.js","native":{"mode":"image"}}"#,
+        ] {
+            assert_eq!(
+                splash(json).map(|s| s.mode),
+                Some(SplashMode::Roves),
+                "{json}"
+            );
+        }
+        assert_eq!(splash(r#"{"module":"../s.js"}"#), None);
+        assert_eq!(splash("true"), None);
+        assert_eq!(parse_hex_color("#AbCdEf"), Some([0xab, 0xcd, 0xef]));
+        assert_eq!(parse_hex_color("red"), None);
+        assert_eq!(parse_hex_color("#12345"), None);
         assert!(Game::parse(r#"{"format":2,"name":"g","version":"1.0.0"}"#).is_err());
         assert!(Game::parse(r#"{"format":1,"name":"g","version":"one"}"#).is_err());
         for good in ["mod", "@author/new-ending", "a.b_c~d"] {

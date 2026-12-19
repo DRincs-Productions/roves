@@ -95,6 +95,37 @@ pub(crate) fn wordmark() -> Result<Wordmark, String> {
     Ok(Wordmark { rgba, failed })
 }
 
+/// Largest edge of the custom startup screen's native image (roves-cli writes at most 1024).
+pub(crate) const NATIVE_IMAGE_MAX_PX: u32 = 2048;
+/// Largest native image file.
+const NATIVE_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The `image` native screen of a custom startup screen (`roves-game.json` `splash.native`,
+/// README "Custom startup screen"): the developer's PNG, decoded by SDL3 like the logo, drawn
+/// 1:1. Tightly packed premultiplied RGBA8 and its size.
+pub(crate) fn native_image(path: &std::path::Path) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .len();
+    if size > NATIVE_IMAGE_MAX_BYTES {
+        return Err(format!("{}: {size} bytes", path.display()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut stream =
+        sdl3::iostream::IOStream::from_bytes(&bytes).map_err(|e| format!("image stream: {e}"))?;
+    let surface = Surface::load_png_io(&mut stream)
+        .and_then(|s| s.convert_format(PixelFormat::RGBA32))
+        .map_err(|e| format!("{}: decode: {e}", path.display()))?;
+    let (width, height) = (surface.width(), surface.height());
+    if width == 0 || height == 0 || width > NATIVE_IMAGE_MAX_PX || height > NATIVE_IMAGE_MAX_PX {
+        return Err(format!(
+            "{}: {width}x{height} is outside 1..={NATIVE_IMAGE_MAX_PX} px",
+            path.display()
+        ));
+    }
+    Ok((premultiplied_rgba(surface)?, (width, height)))
+}
+
 /// Premultiplies an RGBA32 surface in place (`SDL_PremultiplySurfaceAlpha`) and returns its
 /// tightly packed bytes.
 fn premultiplied_rgba(surface: Surface<'_>) -> Result<Vec<u8>, String> {

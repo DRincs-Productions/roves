@@ -872,7 +872,10 @@ contain a `__roves` or `__mods` folder: those prefixes are never served from the
   returned and the profile lock is released, the entry point starts the same executable with
   the same arguments (`host_api::relaunch_if_requested`). `is_available` answers `true`.
   `prepare_needed` and `prepared` (`POST`) drive the startup preparation (section
-  "Startup preparation"). Servo's `save_file` is not ported.
+  "Startup preparation"). `splash_state` (GET) and `splash_attached`, `splash_native`,
+  `splash_finished` (`POST`) drive a custom startup screen (section "Custom startup
+  screen"); without a declared splash `splash_state` answers `null` and the others `404`.
+  Servo's `save_file` is not ported.
 - **saves:** files `<profile root>\saves\<key>.save` of the persistent player profile;
   without one (`--roves-game-dir`, `--roves-isolated-profile`) every command answers the
   Servo "unavailable" values (`is_available` false). Commands and JSON replies are the
@@ -1429,6 +1432,65 @@ at the first open, 7-8 frames in its 100 ms, largest gap 24-33 ms, **with or wit
 paint cases. The base set takes 2.4 s cold (0.6 s with a warm cache) on GPU-process background
 tasks, about 5 s of CPU time and 2-11 MB of GPU-process memory; on this screen it gave no
 measurable gain. The GPU driver's own shader cache was warm in these runs.
+
+## Custom startup screen (`--splash`, implemented 2026-12-18, not yet run in CI)
+
+A game packaged with roves-cli `--splash <module>` carries `game/roves-splash/` (the module
+bundled by esbuild with its assets) and a `splash` entry in `game/roves-game.json`:
+`{module, mode: roves|background|image, background: "#rrggbb", image, bar, hold}`
+(`mods.rs` `GameSplash`; parsed leniently: an unknown mode, or `image` without an image, falls
+back to `roves`; an invalid module path drops the splash). The developer contract and context
+are in `@drincs/roves-api/splash` and the wiki page "splash".
+
+- **Native layer** (`app.rs` `splash_commands`, `Screen`): before the page paints, the
+  player draws `roves` (today's screen), `background` (the colour, optional bar) or `image`
+  (`splash.rs` `native_image`: SDL `Surface::load_png_io`, at most 8 MiB, scaled to at most
+  2048 px, premultiplied; logs `splash native image size=` or `... unavailable error=`, which
+  falls back to the background). The failure screen is unchanged.
+- **Page side**: the document-start script (`mcp_rules::page_marker_script`, `splash_script`)
+  installs capture-phase guards that drop keyboard, pointer, wheel and touch events whose
+  `composedPath()` does not contain the overlay host, defines the frozen, non-writable
+  `window.__ROVES_SPLASH__ = {attach, end}` and `import()`s the module; a failed import ends
+  the guard and posts `splash_finished?reason=error`. roves-api's `runSplash` creates the
+  `<roves-splash>` host (shadow root, `position:fixed; inset:0`, top z-index), sets
+  `document.body.inert`, posts `splash_attached` after two animation frames, and
+  `splash_finished?reason=done|cap|error&elapsed_ms=` when it ends.
+- **State machine** (`game_rules::SplashNative`, unit-tested): `Shown` -> `Releasing` (on
+  `splash_attached` unless `hold`, or on `splash_native?action=release`) -> `Hidden` on the
+  first fresh game frame imported after the release (welding `resize` at the same size
+  forces one), or `SPLASH_RELEASE_SETTLE` (1 s) for static pages. Caps: no `splash_attached`
+  within `SPLASH_ATTACH_CAP` (5 s) after load-end releases (`not-attached`); a `hold` screen
+  without `release` within `SPLASH_HOLD_CAP` (30 s) releases (`hold-cap`). `action=show`
+  brings back the configured or the Roves screen (optional bar). The page's overlay owns
+  `prepare()` (`gameReady` waits for `roves:prepared`), so the native screen is not held by
+  the preparation; input goes to the page once the native layer is hidden (the overlay guards
+  the game).
+- **Log lines**: `splash declared mode=<m> hold=<bool> bar=<bool> module=<path>`, `splash
+  attached after_ms=<n>`, `splash native release`, `splash native show screen=<s> bar=<b>`,
+  `splash native hidden reason=<frame|settled|not-attached|hold-cap>`, `splash finished
+  reason=<r> elapsed_ms=<n>`, `splash fresh-frame requested ok=<bool>`.
+- **macOS/Linux**: the same contract through the shared host API and
+  `cef-macos-gate/src/startup_screen.rs` (`Look::Custom`, `CustomSplash`), with
+  `prepare_needed` still `false` there.
+
+Libraries (evaluated 2026-12-18): **esbuild** adopted in roves-cli (MIT, maintained; bundles
+TS and imports, copies assets with hashed names, no code of ours for "images in the
+package"); SDL3's PNG loader reused for the native image (already used for the window icon,
+no new crate); Chromium's `inert` and the capture phase for input, `PerformanceObserver`
+(`resource` entries) for progress: platform APIs, nothing hand-written. A Rust splash file
+was rejected: it would mean rebuilding the player per game.
+
+Chromium reference (`f2700724f59f`): the Android web-app splash,
+`chrome/android/java/src/org/chromium/chrome/browser/browserservices/ui/splashscreen/SplashController.java`
+and `.../splashscreen/webapps/WebappSplashController.java`. It draws the manifest
+`background_color` (made opaque) with the splash icon and name, hides on
+`didFirstVisuallyNonEmptyPaint` or `onPageLoadFinished` (also on load failure or crash), waits
+for the compositor's next frame before hiding (no white flash) and fades out in 300 ms
+(`HIDE_ANIMATION_DURATION_MS`). Roves maps the colour/icon model onto the `background` and
+`image` modes and keeps the "hide on a fresh composited frame" rule (`Releasing` -> `Hidden`
+on an imported frame). Differences: the hand-off goes to an HTML overlay the developer owns
+rather than straight to the page, so the release is driven by `splash_attached`, and the fade
+belongs to the overlay (`finish({fadeMs})`), not the native layer.
 
 ## Startup preparation (`prepare()`, changed 2026-12-10)
 

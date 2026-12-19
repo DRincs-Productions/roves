@@ -230,6 +230,9 @@ screen released`, just before `gate: first game frame ...`). Log lines: `gate: s
 decoded size=...`, `gate: wordmark rendered size=... font=MetalMania` (a failure only omits
 that piece: `... unavailable error=...`). No failure screen: the gate ends the run instead.
 The Linux gate compiles the same module.
+A game packaged with `--splash` replaces the content with its native mode (`Look::Custom`:
+background colour, optional PNG and bar) and hands off to the page's overlay with the Windows
+rules (`CustomSplash`, Windows README section "Custom startup screen").
 
 ## Application icon
 

@@ -8,21 +8,42 @@
 //! column is composed on the CPU once per window size into one texture that wgpu's
 //! `TextureBlitter` (the frame path's blit) shows 1:1, and only the bar's few rows are
 //! rewritten each frame. No failure screen (the gates end the run instead).
+//!
+//! A game with a custom startup screen (Windows player README "Custom startup screen") picks
+//! the look ([`Look`]: the Roves screen, or a colour with its image and the bar) and its page
+//! decides when the screen gives way ([`CustomSplash`], the Windows player's rules).
 
-use std::time::Instant;
+use std::{path::Path, sync::Arc, time::Instant};
 
 use crate::{
-    game_rules::{splash_indicator, splash_layout},
+    game_rules::{NativeScreen, SplashNative, splash_indicator, splash_layout},
     splash::{
         BAR_INDICATOR, BAR_SIZE, BAR_TRACK, LOGO_PX, SPLASH_BACKGROUND, SPLASH_GAP, WORDMARK_SIZE,
     },
 };
 
+/// What the startup screen shows.
+pub(crate) enum Look {
+    /// The Roves logo, wordmark and (with `bar`) loading bar.
+    Roves { bar: bool },
+    /// A custom startup screen's `background`/`image` native screen: the colour, the image
+    /// (premultiplied RGBA8, drawn 1:1) and the loading bar when asked.
+    Custom {
+        background: [u8; 3],
+        image: Option<(Vec<u8>, (u32, u32))>,
+        bar: bool,
+    },
+}
+
 pub(crate) struct StartupScreen {
-    /// `LOGO_PX` square, premultiplied RGBA8; `None` when decoding failed (omitted).
+    /// `LOGO_PX` square, premultiplied RGBA8; `None` when decoding failed or not drawn.
     logo: Option<Vec<u8>>,
-    /// `WORDMARK_SIZE`, premultiplied RGBA8; `None` when unavailable (omitted).
+    /// `WORDMARK_SIZE`, premultiplied RGBA8; `None` when unavailable or not drawn.
     wordmark: Option<Vec<u8>>,
+    /// A custom look's image and its size (then no logo or wordmark).
+    image: Option<(Vec<u8>, (u32, u32))>,
+    background: [u8; 3],
+    bar: bool,
     /// The canvas format: sRGB exactly when the surface is, so the stored bytes reach the
     /// screen unchanged through the blit (as the CEF frames, which are sRGB-encoded bytes).
     format: wgpu::TextureFormat,
@@ -39,8 +60,33 @@ struct Canvas {
 }
 
 impl StartupScreen {
-    /// Decodes the branding (one log line each; a failure only omits that piece).
-    pub(crate) fn new(surface_format: wgpu::TextureFormat) -> Self {
+    /// Decodes the branding of the Roves look (one log line each; a failure only omits that
+    /// piece).
+    pub(crate) fn new(surface_format: wgpu::TextureFormat, look: Look) -> Self {
+        let format = if surface_format.is_srgb() {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let bar = match look {
+            Look::Roves { bar } => bar,
+            Look::Custom {
+                background,
+                image,
+                bar,
+            } => {
+                return StartupScreen {
+                    logo: None,
+                    wordmark: None,
+                    image,
+                    background,
+                    bar,
+                    format,
+                    canvas: None,
+                    started: Instant::now(),
+                };
+            },
+        };
         let logo = match crate::splash::decode() {
             Ok(branding) => {
                 println!("gate: startup logo decoded size={LOGO_PX}x{LOGO_PX}");
@@ -62,14 +108,15 @@ impl StartupScreen {
                 None
             },
         };
-        let format = if surface_format.is_srgb() {
-            wgpu::TextureFormat::Rgba8UnormSrgb
-        } else {
-            wgpu::TextureFormat::Rgba8Unorm
-        };
         StartupScreen {
             logo,
             wordmark,
+            image: None,
+            background: {
+                let [r, g, b, _] = SPLASH_BACKGROUND.map(|c| (c * 255.0).round() as u8);
+                [r, g, b]
+            },
+            bar,
             format,
             canvas: None,
             started: Instant::now(),
@@ -80,9 +127,13 @@ impl StartupScreen {
     /// target; called once and on every surface resize.
     pub(crate) fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32) {
         let (w, h) = (w.max(1), h.max(1));
-        let background = SPLASH_BACKGROUND.map(|c| (c * 255.0).round() as u8);
-        let mut pixels = background.repeat((w * h) as usize);
-        let logo = self.logo.as_deref().map(|rgba| (rgba, (LOGO_PX, LOGO_PX)));
+        let [r, g, b] = self.background;
+        let mut pixels = [r, g, b, 255].repeat((w * h) as usize);
+        // The Roves look: logo then wordmark; a custom look: its image alone.
+        let logo = match self.image.as_ref() {
+            Some((rgba, size)) => Some((rgba.as_slice(), *size)),
+            None => self.logo.as_deref().map(|rgba| (rgba, (LOGO_PX, LOGO_PX))),
+        };
         let wordmark = self.wordmark.as_deref().map(|rgba| (rgba, WORDMARK_SIZE));
         let [logo_at, wordmark_at, bar_at] = splash_layout(
             w,
@@ -90,7 +141,7 @@ impl StartupScreen {
             [
                 logo.map(|(_, size)| size),
                 wordmark.map(|(_, size)| size),
-                Some(BAR_SIZE),
+                self.bar.then_some(BAR_SIZE),
             ],
             SPLASH_GAP,
         );
@@ -201,4 +252,111 @@ fn write(
             depth_or_array_layers: 1,
         },
     );
+}
+
+/// Game with a custom startup screen (`roves-game.json` `splash`): the host API side
+/// (`core/splash_*`) and the native layer it drives, with the Windows player's rules
+/// (`game_rules::SplashNative`).
+pub(crate) struct CustomSplash {
+    pub(crate) config: crate::server::mods::GameSplash,
+    pub(crate) api: Arc<crate::host_api::Splash>,
+    pub(crate) native: SplashNative,
+    image: Option<std::path::PathBuf>,
+}
+
+impl CustomSplash {
+    /// `None` without a `splash` in the game's `roves-game.json`.
+    pub(crate) fn read(game_dir: &Path) -> Option<Self> {
+        let game = crate::server::mods::Game::read(game_dir).ok().flatten()?;
+        let config = game.splash.clone()?;
+        println!(
+            "gate: splash declared mode={} hold={} bar={} module={}",
+            config.mode.token(),
+            config.hold,
+            config.bar,
+            config.module
+        );
+        let state = serde_json::json!({
+            "game": { "name": game.name, "version": game.version.to_string() },
+            "mode": config.mode.token(),
+            "hold": config.hold,
+            // The macOS and Linux players do not hold the startup screen for `prepare()`.
+            "prepare": false,
+        });
+        Some(Self {
+            api: Arc::new(crate::host_api::Splash::new(state)),
+            native: SplashNative::new(config.hold, Instant::now()),
+            image: config.image.as_ref().map(|rel| game_dir.join(rel)),
+            config,
+        })
+    }
+
+    /// The look of `screen`.
+    pub(crate) fn look(&self, screen: NativeScreen) -> Look {
+        use crate::server::mods::SplashMode;
+        match (screen, self.config.mode) {
+            (NativeScreen::Roves { bar }, _) => Look::Roves { bar },
+            (NativeScreen::Configured, SplashMode::Roves) => Look::Roves { bar: true },
+            (NativeScreen::Configured, mode) => {
+                let image = match (&self.image, mode) {
+                    (Some(path), SplashMode::Image) => match crate::splash::native_image(path) {
+                        Ok((rgba, (w, h))) => {
+                            println!("gate: splash native image size={w}x{h}");
+                            Some((rgba, (w, h)))
+                        },
+                        Err(error) => {
+                            println!("gate: splash native image unavailable error={error}");
+                            None
+                        },
+                    },
+                    _ => None,
+                };
+                Look::Custom {
+                    background: self.config.background,
+                    image,
+                    bar: self.config.bar,
+                }
+            },
+        }
+    }
+
+    /// Applies the page's messages and the time limits (`released_at`: the first game frame).
+    /// Returns whether a release started, so the caller asks the page for a fresh frame.
+    pub(crate) fn step(&mut self, newest: Option<u64>, released_at: Option<Instant>) -> bool {
+        use crate::host_api::{NativeRequest, SplashEvent};
+        let now = Instant::now();
+        let mut release = false;
+        for event in self.api.drain() {
+            match event {
+                SplashEvent::Attached => {
+                    println!("gate: splash attached");
+                    release |= self.native.attached(newest, now);
+                },
+                SplashEvent::Native(NativeRequest::Release) => {
+                    println!("gate: splash native release");
+                    release |= self.native.released(newest, now);
+                },
+                SplashEvent::Native(NativeRequest::Show { roves, bar }) => {
+                    println!(
+                        "gate: splash native show screen={} bar={bar}",
+                        if roves { "roves" } else { "configured" }
+                    );
+                    let screen = if roves {
+                        NativeScreen::Roves { bar }
+                    } else {
+                        NativeScreen::Configured
+                    };
+                    self.native.show(screen, now);
+                },
+                SplashEvent::Finished { reason, elapsed_ms } => {
+                    println!("gate: splash finished reason={reason} elapsed_ms={elapsed_ms}");
+                    release |= self.native.finished(newest, now);
+                },
+            }
+        }
+        if let Some(reason) = self.native.tick(now, released_at) {
+            println!("gate: splash native hidden reason={reason}");
+        }
+        release
+    }
 }

@@ -65,10 +65,6 @@ mod mcp_rules;
 #[cfg(target_os = "macos")]
 #[path = "../../cef-windows-player/src/page_dialogs.rs"]
 mod page_dialogs;
-/// MCP `processes`: CEF's task manager on the UI thread.
-#[cfg(target_os = "macos")]
-#[path = "../../cef-windows-player/src/processes.rs"]
-mod processes;
 /// The Windows player's page-marker registration over welding's DevTools channel.
 #[cfg(target_os = "macos")]
 #[path = "../../cef-windows-player/src/page_init.rs"]
@@ -79,6 +75,10 @@ mod player;
 /// with the Linux gate.
 #[cfg(target_os = "macos")]
 mod player_steam;
+/// MCP `processes`: CEF's task manager on the UI thread.
+#[cfg(target_os = "macos")]
+#[path = "../../cef-windows-player/src/processes.rs"]
+mod processes;
 #[cfg(target_os = "macos")]
 mod profile;
 /// The stage-1 window probe's loopback server (axum + tower-http `ServeDir` on 127.0.0.1),
@@ -318,6 +318,11 @@ mod gate {
             .as_ref()
             .map(|p| p.root.join(crate::game_rules::PLAYER_SAVES_DIR));
         let profile_root = profile.as_ref().map(|p| p.root.clone());
+        // Custom startup screen (Windows player README "Custom startup screen").
+        let mut custom_splash = game
+            .as_deref()
+            .and_then(crate::startup_screen::CustomSplash::read);
+        let splash_api = custom_splash.as_ref().map(|c| c.api.clone());
         let start_game_server = |dir: &std::path::Path, port: u16| {
             // Mods and DLC (Windows player README "Mods and DLC"), before the first request.
             let mods = crate::server::mods::Mods::discover(crate::server::mods::ModsConfig {
@@ -337,6 +342,7 @@ mod gate {
                 steam: steam.clone(),
                 mods: Some(std::sync::Arc::new(mods.clone())),
                 prepare: None,
+                splash: splash_api.clone(),
             });
             match saves {
                 Ok(dir) => println!("gate: host api saves dir={}", dir.display()),
@@ -479,8 +485,15 @@ mod gate {
                 let code = {
                     let mut gpu = Gpu::new(&window)?;
                     if server.is_some() {
-                        // README "Startup screen": until the first game frame.
-                        gpu.show_startup_screen();
+                        // README "Startup screen": until the first game frame, or as the
+                        // game's custom startup screen decides.
+                        gpu.show_startup_screen(
+                            custom_splash
+                                .as_ref()
+                                .map_or(crate::startup_screen::Look::Roves { bar: true }, |c| {
+                                    c.look(crate::game_rules::NativeScreen::Configured)
+                                }),
+                        );
                     }
                     let result = match server.as_ref() {
                         Some(server) => {
@@ -498,6 +511,7 @@ mod gate {
                                 &game_exit,
                                 steam.as_deref(),
                                 mcp,
+                                custom_splash.as_mut(),
                             )
                         },
                         None => drive_fixture(&runtime, &window, &mut events, &gpu, timeout),
@@ -705,8 +719,8 @@ mod gate {
         }
 
         /// Packaged game: the startup screen replaces black before the first game frame.
-        pub(crate) fn show_startup_screen(&mut self) {
-            let mut startup = crate::startup_screen::StartupScreen::new(self.config.format);
+        pub(crate) fn show_startup_screen(&mut self, look: crate::startup_screen::Look) {
+            let mut startup = crate::startup_screen::StartupScreen::new(self.config.format, look);
             startup.resize(
                 &self.host.device,
                 &self.host.queue,

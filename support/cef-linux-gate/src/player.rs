@@ -116,11 +116,16 @@ pub(crate) fn drive(
     game_exit: &std::sync::OnceLock<&'static str>,
     steam: Option<&crate::host_api::SteamHandle>,
     mcp: Option<crate::mcp::Source>,
+    mut splash: Option<&mut crate::startup_screen::CustomSplash>,
 ) -> Result<(i32, LinuxCefProducer), String> {
     let auto_close = env_u64("ROVES_GATE_AUTO_CLOSE_MS").map(Duration::from_millis);
     let dump = std::env::var_os("ROVES_GATE_FRAME_DUMP").map(PathBuf::from);
     let size = gpu.size();
-    let mut session = Session::new(origin, mcp)?;
+    let mut session = Session::new(
+        origin,
+        mcp,
+        splash.as_deref().map(|c| c.config.module.as_str()),
+    )?;
     let file_dialogs = crate::page_dialogs::FileDialogs::default();
     let url = session.initial_url();
     let mut scale = window.display_scale();
@@ -370,8 +375,10 @@ pub(crate) fn drive(
                 _ => {},
             }
         }
+        let mut fresh_import = false;
         match producer.acquire_frame(&gpu.host) {
             Ok(Some(new)) => {
+                fresh_import = true;
                 imported += 1;
                 game_painted |= game_started;
                 if imported == 1 {
@@ -389,7 +396,9 @@ pub(crate) fn drive(
                     && first_game_frame.is_none()
                 {
                     first_game_frame = Some(Instant::now());
-                    gpu.hide_startup_screen();
+                    if splash.is_none() {
+                        gpu.hide_startup_screen();
+                    }
                     let colours =
                         frame_pixels_bgra(&gpu.host, &new).map(|px| distinct_colours(&px));
                     println!(
@@ -425,7 +434,9 @@ pub(crate) fn drive(
             && let Some(current) = frame.as_ref()
         {
             first_game_frame = Some(Instant::now());
-            gpu.hide_startup_screen();
+            if splash.is_none() {
+                gpu.hide_startup_screen();
+            }
             println!(
                 "gate: first game frame settled (no paint after load-end) generation={}",
                 current.generation
@@ -441,9 +452,39 @@ pub(crate) fn drive(
                 shown: first_game_frame.is_some(),
             },
         );
+        // Custom startup screen: the page decides when the native screen gives way (a
+        // release takes effect on a newer page frame) and may show it again.
+        let native_shown = match splash.as_deref_mut() {
+            Some(custom) => {
+                let before = custom.native.shown();
+                let newest = frame.as_ref().map(|f| f.generation);
+                if let Some(generation) = newest.filter(|_| fresh_import) {
+                    custom.native.imported(generation);
+                }
+                if custom.step(newest, first_game_frame) {
+                    let requested = producer.resize(gpu.size());
+                    println!(
+                        "gate: splash fresh-frame requested ok={}",
+                        requested.is_ok()
+                    );
+                }
+                let after = custom.native.shown();
+                if after != before {
+                    match after {
+                        Some(screen) => gpu.show_startup_screen(custom.look(screen)),
+                        None => {
+                            println!("gate: splash native hidden");
+                            gpu.hide_startup_screen();
+                        },
+                    }
+                }
+                after.is_some()
+            },
+            None => first_game_frame.is_none(),
+        };
         // Frames before the game's first one (the page-marker bootstrap document) stay
         // behind the startup screen.
-        if gpu.present(first_game_frame.and(frame.as_ref())) {
+        if gpu.present(frame.as_ref().filter(|_| !native_shown)) {
             presented += 1;
         }
         failed |= gpu.failed.load(Ordering::Relaxed) || session.failed;

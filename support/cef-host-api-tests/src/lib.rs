@@ -79,6 +79,7 @@ mod end_to_end {
                 steam: None,
                 mods: None,
                 prepare: None,
+                splash: None,
             });
             assert!(saves.is_ok());
             server::start_with(&fixture, 0, |origin| api.router(origin)).unwrap()

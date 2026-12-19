@@ -82,7 +82,12 @@ pub(crate) struct Frames {
 impl Session {
     /// `origin`: the game's loopback origin (`http://127.0.0.1:<port>`); `mcp`: whether the
     /// local MCP bridge was asked for (it is started here, before the browser exists).
-    pub(crate) fn new(origin: &str, mcp: Option<Source>) -> Result<Session, String> {
+    /// `splash`: the game's custom startup screen module (loaded by the page script).
+    pub(crate) fn new(
+        origin: &str,
+        mcp: Option<Source>,
+        splash: Option<&str>,
+    ) -> Result<Session, String> {
         let test = match std::env::var(TEST_INPUT_ENV) {
             Ok(value) => {
                 let ms = value
@@ -117,7 +122,7 @@ impl Session {
             },
         });
         let page_init =
-            crate::mcp_rules::page_marker_script(origin, mcp.is_some()).map(PageInit::new);
+            crate::mcp_rules::page_marker_script(origin, mcp.is_some(), splash).map(PageInit::new);
         if page_init.is_none() {
             println!("gate: page markers unavailable error=unexpected origin {origin}");
         }

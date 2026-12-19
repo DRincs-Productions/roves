@@ -1118,6 +1118,161 @@ impl StartupGate {
 /// up after the game's first frame while a preparing game has not called `core/prepared`.
 pub(crate) const PREPARE_HOLD_CAP: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Custom startup screen (README "Custom startup screen"): after the game's first frame, the
+/// longest wait for the page's overlay to attach before the native screen gives way anyway
+/// (a module that never ran).
+pub(crate) const SPLASH_ATTACH_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// Longest time a native screen held or shown again by the page stays over the released game.
+pub(crate) const SPLASH_HOLD_CAP: std::time::Duration = std::time::Duration::from_secs(30);
+/// A released native screen gives way on the next page frame, or after this long when the
+/// page paints nothing new (a static overlay).
+pub(crate) const SPLASH_RELEASE_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The native screen a custom startup screen keeps over the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeScreen {
+    /// The screen of `roves-game.json` `splash.native` (Roves, colour or image).
+    Configured,
+    /// The Roves logo and wordmark, shown again by the page.
+    Roves { bar: bool },
+}
+
+/// Native layer of a custom startup screen. Starts shown; the page's overlay (in the game
+/// document) replaces it once it attached, unless it holds the native screen, and may show
+/// it again. A release takes effect on the first page frame newer than the newest one at the
+/// request (the overlay's content), as [`StartupGate`] does for the load. Independent of
+/// [`StartupGate`]: load errors, timeouts and the failure screen keep their own rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplashLayer {
+    /// Drawn over the page since `since`.
+    Shown {
+        screen: NativeScreen,
+        since: std::time::Instant,
+    },
+    /// Released, still drawn: waiting for a frame newer than `baseline` (`None`: none
+    /// imported yet).
+    Releasing {
+        screen: NativeScreen,
+        baseline: Option<u64>,
+        since: std::time::Instant,
+    },
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SplashNative {
+    pub(crate) layer: SplashLayer,
+    hold: bool,
+    attached: bool,
+    finished: bool,
+}
+
+impl SplashNative {
+    pub(crate) fn new(hold: bool, now: std::time::Instant) -> Self {
+        Self {
+            layer: SplashLayer::Shown {
+                screen: NativeScreen::Configured,
+                since: now,
+            },
+            hold,
+            attached: false,
+            finished: false,
+        }
+    }
+
+    /// The native screen to draw, `None` when the page shows.
+    pub(crate) fn shown(&self) -> Option<NativeScreen> {
+        match self.layer {
+            SplashLayer::Shown { screen, .. } | SplashLayer::Releasing { screen, .. } => {
+                Some(screen)
+            },
+            SplashLayer::Hidden => None,
+        }
+    }
+
+    /// `true` when it started a release (the caller asks the page for a fresh frame).
+    fn release(&mut self, newest: Option<u64>, now: std::time::Instant) -> bool {
+        if let SplashLayer::Shown { screen, .. } = self.layer {
+            self.layer = SplashLayer::Releasing {
+                screen,
+                baseline: newest,
+                since: now,
+            };
+            return true;
+        }
+        false
+    }
+
+    /// The overlay painted its first content. `true` when it started a release.
+    pub(crate) fn attached(&mut self, newest: Option<u64>, now: std::time::Instant) -> bool {
+        self.attached = true;
+        !self.hold && self.release(newest, now)
+    }
+
+    /// `ctx.native.release()`. `true` when it started a release.
+    pub(crate) fn released(&mut self, newest: Option<u64>, now: std::time::Instant) -> bool {
+        self.release(newest, now)
+    }
+
+    /// `ctx.native.show()`: ignored once the overlay finished.
+    pub(crate) fn show(&mut self, screen: NativeScreen, now: std::time::Instant) {
+        if !self.finished {
+            self.layer = SplashLayer::Shown { screen, since: now };
+        }
+    }
+
+    /// The overlay is gone: the page shows. `true` when it started a release.
+    pub(crate) fn finished(&mut self, newest: Option<u64>, now: std::time::Instant) -> bool {
+        self.finished = true;
+        self.release(newest, now)
+    }
+
+    /// A page frame of welding paint `generation` was imported. `true` when it hid the layer.
+    pub(crate) fn imported(&mut self, generation: u64) -> bool {
+        match self.layer {
+            SplashLayer::Releasing { baseline, .. } if baseline.is_none_or(|b| generation > b) => {
+                self.layer = SplashLayer::Hidden;
+                true
+            },
+            _ => false,
+        }
+    }
+
+    /// Time limits; `released_at` is when [`StartupGate`] released (the game painted). Returns
+    /// the reason when it hid the layer: `settled` (no newer frame after a release),
+    /// `not-attached` or `hold-cap`.
+    pub(crate) fn tick(
+        &mut self,
+        now: std::time::Instant,
+        released_at: Option<std::time::Instant>,
+    ) -> Option<&'static str> {
+        let reason = match self.layer {
+            SplashLayer::Releasing { since, .. }
+                if now.saturating_duration_since(since) >= SPLASH_RELEASE_SETTLE =>
+            {
+                "settled"
+            },
+            SplashLayer::Shown { since, .. } => {
+                let released_at = released_at?;
+                let after_release = now.saturating_duration_since(released_at);
+                if !self.attached {
+                    if after_release < SPLASH_ATTACH_CAP {
+                        return None;
+                    }
+                    "not-attached"
+                } else if now.saturating_duration_since(since.max(released_at)) >= SPLASH_HOLD_CAP {
+                    "hold-cap"
+                } else {
+                    return None;
+                }
+            },
+            _ => return None,
+        };
+        self.layer = SplashLayer::Hidden;
+        Some(reason)
+    }
+}
+
 /// Startup screen: top-left corners of a column of `items` (`(width, height)` in physical
 /// pixels, top to bottom, `None` = not drawn) centred in a `w` x `h` target, `gap` pixels
 /// apart. While the column does not fit, its leading item is dropped (logo first, then the
@@ -1208,6 +1363,64 @@ mod tests {
     const LOGO: Option<(u32, u32)> = Some((256, 256));
     const WORDMARK: Option<(u32, u32)> = Some((240, 48));
     const BAR: Option<(u32, u32)> = Some((240, 6));
+
+    #[test]
+    fn splash_native_layer_follows_the_page() {
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        // Not held: the overlay's attach releases on the next newer frame.
+        let mut layer = SplashNative::new(false, t0);
+        assert_eq!(layer.shown(), Some(NativeScreen::Configured));
+        assert!(layer.attached(Some(4), at(100)));
+        assert_eq!(layer.shown(), Some(NativeScreen::Configured));
+        assert!(!layer.imported(4));
+        assert!(layer.imported(5));
+        assert_eq!(layer.shown(), None);
+        // Shown again by the page, released again; nothing once finished.
+        layer.show(NativeScreen::Roves { bar: false }, at(200));
+        assert_eq!(layer.shown(), Some(NativeScreen::Roves { bar: false }));
+        assert!(layer.finished(None, at(300)));
+        assert!(layer.imported(1));
+        layer.show(NativeScreen::Configured, at(400));
+        assert_eq!(layer.shown(), None);
+
+        // Held: the attach keeps it; the page's release hides it.
+        let mut held = SplashNative::new(true, t0);
+        assert!(!held.attached(Some(2), at(100)));
+        assert!(!held.imported(9));
+        assert_eq!(held.tick(at(20_000), Some(at(1_000))), None);
+        assert!(held.released(Some(9), at(21_000)));
+        // A static overlay paints nothing new: the release settles.
+        assert_eq!(held.tick(at(21_500), Some(at(1_000))), None);
+        assert_eq!(held.tick(at(22_000), Some(at(1_000))), Some("settled"));
+        assert_eq!(held.shown(), None);
+    }
+
+    #[test]
+    fn splash_native_layer_time_limits() {
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        // Before the game painted nothing expires.
+        let mut layer = SplashNative::new(false, t0);
+        assert_eq!(layer.tick(at(60_000), None), None);
+        // A module that never attached.
+        assert_eq!(layer.tick(at(64_999), Some(at(60_000))), None);
+        assert_eq!(
+            layer.tick(at(65_000), Some(at(60_000))),
+            Some("not-attached")
+        );
+        // A hold never released, counted from the later of the release and the show.
+        let mut held = SplashNative::new(true, t0);
+        held.attached(None, at(10));
+        assert_eq!(held.tick(at(30_999), Some(at(1_000))), None);
+        assert_eq!(held.tick(at(31_000), Some(at(1_000))), Some("hold-cap"));
+        let mut again = SplashNative::new(false, t0);
+        again.attached(None, at(10));
+        again.imported(1);
+        again.show(NativeScreen::Roves { bar: true }, at(40_000));
+        assert_eq!(again.tick(at(69_999), Some(at(1_000))), None);
+        assert_eq!(again.tick(at(70_000), Some(at(1_000))), Some("hold-cap"));
+    }
 
     #[test]
     fn splash_layout_centres_the_column() {

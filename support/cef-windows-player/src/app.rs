@@ -17,14 +17,14 @@ use crate::game::host_api::SteamHandle;
 use crate::game::{Console, GameOptions, Input, Server};
 use crate::game_rules::{
     ClickAction, ClickInput, ClickTest, CycleAction, FORCE_CPU_PAINT_ENV, KeyAction, KeyInput,
-    KeyTest, Milestone, MinimizeCycle, PLAYER_CEF_DIR, PLAYER_GAME_DIR, PLAYER_LOCK_FILE,
-    PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PREPARE_HOLD_CAP, PaintPath, Startup,
-    StartupFailure, StartupGate, Suspension, TEST_CLICK_MOUSE_ID, TEST_CLICK_POINT,
-    TEST_KEY_KEYBOARD_ID, TEST_MINIMIZE_HOLD, TEST_WHEEL_LINES, TEST_WHEEL_MOUSE_ID, TestKey,
-    WheelAction, WheelInput, WheelMarker, WheelTest, is_click_marker, key_marker, load_status_ok,
-    on_origin, origin_port, paint_path, parse_origin_port, parse_test_key_delay,
-    parse_test_wheel_delay, player_profile_name, splash_indicator, splash_layout,
-    suspension_change, wheel_marker,
+    KeyTest, Milestone, MinimizeCycle, NativeScreen, PLAYER_CEF_DIR, PLAYER_GAME_DIR,
+    PLAYER_LOCK_FILE, PLAYER_ORIGIN_PORT_FILE, PLAYER_SAVES_DIR, PREPARE_HOLD_CAP, PaintPath,
+    SplashNative, Startup, StartupFailure, StartupGate, Suspension, TEST_CLICK_MOUSE_ID,
+    TEST_CLICK_POINT, TEST_KEY_KEYBOARD_ID, TEST_MINIMIZE_HOLD, TEST_WHEEL_LINES,
+    TEST_WHEEL_MOUSE_ID, TestKey, WheelAction, WheelInput, WheelMarker, WheelTest, is_click_marker,
+    key_marker, load_status_ok, on_origin, origin_port, paint_path, parse_origin_port,
+    parse_test_key_delay, parse_test_wheel_delay, player_profile_name, splash_indicator,
+    splash_layout, suspension_change, wheel_marker,
 };
 use crate::mcp::Call;
 use crate::splash::{
@@ -242,14 +242,22 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
     let steam = start_steam(&log, &options, &cef_path);
     // Startup preparation (README "Startup preparation"): a game that declares it does its
     // own startup work (downloads, loading) under the startup screen, at every launch.
-    let prepare = options.game.as_ref().map(|game| {
-        let declared = crate::game::server::mods::Game::read(&game.dir)
+    let game_file = options.game.as_ref().and_then(|game| {
+        crate::game::server::mods::Game::read(&game.dir)
             .ok()
             .flatten()
-            .is_some_and(|game| game.prepare);
+    });
+    let prepare = options.game.as_ref().map(|_| {
+        let declared = game_file.as_ref().is_some_and(|game| game.prepare);
         log.line(format_args!("startup prepare declared={declared}"));
         Arc::new(crate::game::host_api::Prepare::new(declared))
     });
+    // Custom startup screen (README "Custom startup screen"), game mode only.
+    let custom_splash = options
+        .game
+        .as_ref()
+        .zip(game_file.as_ref())
+        .and_then(|(_, game)| CustomSplash::new(&log, game));
     let server = match options.game.as_ref() {
         Some(game) => match start_game_server(
             &log,
@@ -258,6 +266,7 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
             &game_exit,
             steam.clone(),
             prepare.clone(),
+            custom_splash.as_ref().map(|c| c.api.clone()),
         ) {
             Ok(server) => {
                 log.line(format_args!(
@@ -426,6 +435,7 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         released_at: None,
         prepare,
         prepare_ended: false,
+        custom_splash,
         failures: 0,
         checks: 0,
         exit_code: None,
@@ -522,6 +532,7 @@ fn start_game_server(
     game_exit: &Arc<OnceLock<&'static str>>,
     steam: Option<Arc<SteamHandle>>,
     prepare: Option<Arc<crate::game::host_api::Prepare>>,
+    splash: Option<Arc<crate::game::host_api::Splash>>,
 ) -> std::io::Result<Server> {
     use crate::game::host_api::{HostApi, HostConfig};
     use crate::game::server::mods::{Mods, ModsConfig, dev_mod_dirs};
@@ -546,6 +557,7 @@ fn start_game_server(
         steam,
         mods: Some(Arc::new(mods.clone())),
         prepare,
+        splash,
     });
     match saves {
         Ok(dir) => log.line(format_args!("host api saves dir={}", dir.display())),
@@ -587,9 +599,10 @@ fn shutdown_steam(log: &Log, steam: Option<&SteamHandle>) {
     }
 }
 
-/// The page marker script for the game origin (`None` in fixture mode).
-fn game_origin_script(server: Option<&Server>, mcp: bool) -> Option<String> {
-    crate::mcp_rules::page_marker_script(&server?.origin, mcp)
+/// The page marker script for the game origin (`None` in fixture mode); `splash` loads the
+/// game's custom startup screen module.
+fn game_origin_script(server: Option<&Server>, mcp: bool, splash: Option<&str>) -> Option<String> {
+    crate::mcp_rules::page_marker_script(&server?.origin, mcp, splash)
 }
 
 /// Stops the game's loopback server, after CEF shut down (in-flight responses finish first).
@@ -1239,6 +1252,9 @@ struct Probe {
     prepare: Option<Arc<crate::game::host_api::Prepare>>,
     /// The preparation ended (done or `PREPARE_HOLD_CAP`) and was logged.
     prepare_ended: bool,
+    /// Game mode: the game's custom startup screen (README "Custom startup screen"); it
+    /// decides when the native screen gives way, instead of the gate and the preparation.
+    custom_splash: Option<CustomSplash>,
     /// Game mode with `Options::mcp` only: the local MCP bridge, dropped (session record
     /// removed) when the run starts closing.
     mcp: Option<crate::mcp::Bridge>,
@@ -1337,6 +1353,102 @@ struct Splash {
     indicator: wgpu::TextureView,
     /// Origin of the loading-bar animation: when the startup screen was first composed.
     started: Instant,
+    /// The native screen of a custom startup screen in `background`/`image` mode (README
+    /// "Custom startup screen"); `None`: the Roves screen.
+    custom: Option<CustomLook>,
+}
+
+/// `background`/`image` native screen: a colour, the developer's image (1:1, `None` when it
+/// could not be decoded) and the Roves loading bar under it when asked.
+struct CustomLook {
+    background: wgpu::Color,
+    image: Option<(wgpu::TextureView, (u32, u32))>,
+    bar: bool,
+}
+
+/// What the startup screen draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    /// The Roves logo, wordmark and (with `bar`) the loading bar.
+    Roves { bar: bool },
+    /// The game's configured native screen (the Roves one without a custom splash).
+    Configured,
+    /// The failure screen.
+    Failed,
+}
+
+impl From<NativeScreen> for Screen {
+    fn from(screen: NativeScreen) -> Self {
+        match screen {
+            NativeScreen::Configured => Screen::Configured,
+            NativeScreen::Roves { bar } => Screen::Roves { bar },
+        }
+    }
+}
+
+/// A decoded `background`/`image` look before upload: colour, image (premultiplied RGBA8 and
+/// size), loading bar.
+type DecodedLook = (wgpu::Color, Option<(Vec<u8>, (u32, u32))>, bool);
+
+/// Game mode: the game's custom startup screen (`roves-game.json` `splash`).
+struct CustomSplash {
+    config: crate::game::server::mods::GameSplash,
+    /// The host API side: `core/splash_*` (state for the page, the page's messages).
+    api: Arc<crate::game::host_api::Splash>,
+    native: SplashNative,
+}
+
+impl CustomSplash {
+    fn new(log: &Log, game: &crate::game::server::mods::Game) -> Option<Self> {
+        let config = game.splash.clone()?;
+        log.line(format_args!(
+            "splash declared mode={} hold={} bar={} module={}",
+            config.mode.token(),
+            config.hold,
+            config.bar,
+            config.module
+        ));
+        let state = json!({
+            "game": { "name": game.name, "version": game.version.to_string() },
+            "mode": config.mode.token(),
+            "hold": config.hold,
+            "prepare": game.prepare,
+        });
+        Some(Self {
+            api: Arc::new(crate::game::host_api::Splash::new(state)),
+            native: SplashNative::new(config.hold, Instant::now()),
+            config,
+        })
+    }
+
+    /// The `background`/`image` look, uploaded with the other textures; `None` for `roves`.
+    fn look(&self, log: &Log, game_dir: Option<&std::path::Path>) -> Option<DecodedLook> {
+        use crate::game::server::mods::SplashMode;
+        if self.config.mode == SplashMode::Roves {
+            return None;
+        }
+        let [r, g, b] = self.config.background.map(|c| f64::from(c) / 255.0);
+        let color = wgpu::Color { r, g, b, a: 1.0 };
+        let image = match (&self.config.image, game_dir) {
+            (Some(rel), Some(dir)) if self.config.mode == SplashMode::Image => {
+                match crate::splash::native_image(&dir.join(rel)) {
+                    Ok((rgba, (w, h))) => {
+                        log.line(format_args!("splash native image size={w}x{h}"));
+                        Some((rgba, (w, h)))
+                    },
+                    Err(error) => {
+                        // Not fatal: the colour (and the bar) stay.
+                        log.line(format_args!(
+                            "splash native image unavailable error={error}"
+                        ));
+                        None
+                    },
+                }
+            },
+            _ => None,
+        };
+        Some((color, image, self.config.bar))
+    }
 }
 
 impl Splash {
@@ -1344,6 +1456,7 @@ impl Splash {
         host: &HostWgpuContext,
         branding: Option<&Branding>,
         wordmark: Option<&Wordmark>,
+        custom: Option<DecodedLook>,
     ) -> Self {
         let upload = |label, (width, height): (u32, u32), rgba: &[u8]| {
             let size = wgpu::Extent3d {
@@ -1388,6 +1501,11 @@ impl Splash {
             track: upload("roves loading-bar track", (1, 1), &BAR_TRACK),
             indicator: upload("roves loading-bar indicator", (1, 1), &BAR_INDICATOR),
             started: Instant::now(),
+            custom: custom.map(|(background, image, bar)| CustomLook {
+                background,
+                image: image.map(|(rgba, size)| (upload("splash native image", size, &rgba), size)),
+                bar,
+            }),
         }
     }
 }
@@ -1576,7 +1694,13 @@ impl Probe {
             let [r, g, b, a] = BACKGROUND.map(f64::from);
             wgpu::Color { r, g, b, a }
         };
-        let splash = game.then(|| Splash::new(&host, branding.as_ref(), wordmark.as_ref()));
+        let custom = self.custom_splash.as_ref().and_then(|c| {
+            c.look(
+                &self.log,
+                self.options.game.as_ref().map(|g| g.dir.as_path()),
+            )
+        });
+        let splash = game.then(|| Splash::new(&host, branding.as_ref(), wordmark.as_ref(), custom));
         drop((branding, wordmark));
         // Game mode: the first startup-screen frame, then the window appears, before the CEF
         // browser is even created.
@@ -1588,7 +1712,8 @@ impl Probe {
                 &mut composed_target,
                 (surface_config.width, surface_config.height),
             );
-            let commands = splash_commands(&host, &blit, &shown, background, splash, false);
+            let commands =
+                splash_commands(&host, &blit, &shown, background, splash, Screen::Configured);
             host.queue.submit([commands]);
             let presented = present_to(&surface, &surface_config, &host, &blit, &shown, None, None);
             self.log.line(format_args!(
@@ -1607,7 +1732,13 @@ impl Probe {
         };
         // Game mode: the game URL waits for the page marker registration (`__ROVES__`, plus
         // `__ROVES_MCP__` while the bridge runs).
-        let url = match game_origin_script(self.server.as_ref(), self.mcp.is_some()) {
+        let url = match game_origin_script(
+            self.server.as_ref(),
+            self.mcp.is_some(),
+            self.custom_splash
+                .as_ref()
+                .map(|c| c.config.module.as_str()),
+        ) {
             Some(script) if game => {
                 self.page_init = Some(crate::page_init::PageInit::new(script));
                 self.bootstrap = Some(Bootstrap {
@@ -1707,6 +1838,7 @@ impl Probe {
             return;
         }
         self.end_prepare();
+        self.drive_splash();
         let Some(s) = self.state.as_mut() else { return };
         let mut timings = self.timings.as_mut().filter(|_| record);
 
@@ -1809,6 +1941,15 @@ impl Probe {
             }
             gate.end_turn(self.last_generation);
         }
+        // Custom startup screen: a released native screen gives way on a newer page frame.
+        if let (Some(custom), Some(generation), true) =
+            (self.custom_splash.as_mut(), self.last_generation, fresh)
+            && custom.native.imported(generation)
+        {
+            self.log.line(format_args!(
+                "splash native hidden reason=frame generation={generation}"
+            ));
+        }
         // Field reads only: `s` borrows `self.state`.
         let held = !self.prepare_ended
             && self
@@ -1816,18 +1957,23 @@ impl Probe {
                 .as_deref()
                 .is_some_and(crate::game::host_api::Prepare::holding);
 
-        let composed = match (self.gate, s.splash.as_ref()) {
-            (Some(gate), Some(splash)) if !gate.released() || held => {
+        // The startup screen to draw over the page, if any: the failure screen; with a custom
+        // startup screen, the native layer the page left up; otherwise until the release and
+        // while the preparation holds.
+        let screen = match (self.gate, s.splash.is_some()) {
+            (Some(gate), true) if gate.failure().is_some() => Some(Screen::Failed),
+            (Some(gate), true) => match self.custom_splash.as_ref() {
+                Some(custom) => custom.native.shown().map(Screen::from),
+                None => (!gate.released() || held).then_some(Screen::Configured),
+            },
+            _ => None,
+        };
+        let composed = match (screen, s.splash.as_ref()) {
+            (Some(screen), Some(splash)) => {
                 let size = (s.surface_config.width, s.surface_config.height);
                 let target = composed_target_of(&s.host, &mut s.composed_target, size);
-                let commands = splash_commands(
-                    &s.host,
-                    &s.blit,
-                    &target,
-                    s.background,
-                    splash,
-                    gate.failure().is_some(),
-                );
+                let commands =
+                    splash_commands(&s.host, &s.blit, &target, s.background, splash, screen);
                 s.host.queue.submit([commands]);
                 Some(target)
             },
@@ -3184,6 +3330,64 @@ impl Probe {
         false
     }
 
+    /// Custom startup screen (README "Custom startup screen"): applies the page's messages
+    /// (`core/splash_*`) and the time limits to the native layer. A release asks the page for
+    /// a fresh frame, as at load-end, so a static overlay still paints once.
+    fn drive_splash(&mut self) {
+        use crate::game::host_api::{NativeRequest, SplashEvent};
+        let Some(custom) = self.custom_splash.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let newest = self.last_generation;
+        let mut release = false;
+        for event in custom.api.drain() {
+            match event {
+                SplashEvent::Attached => {
+                    self.log.line(format_args!(
+                        "splash attached after_ms={}",
+                        self.started.elapsed().as_millis()
+                    ));
+                    release |= custom.native.attached(newest, now);
+                },
+                SplashEvent::Native(NativeRequest::Release) => {
+                    self.log.line(format_args!("splash native release"));
+                    release |= custom.native.released(newest, now);
+                },
+                SplashEvent::Native(NativeRequest::Show { roves, bar }) => {
+                    self.log.line(format_args!(
+                        "splash native show screen={} bar={bar}",
+                        if roves { "roves" } else { "configured" }
+                    ));
+                    let screen = if roves {
+                        NativeScreen::Roves { bar }
+                    } else {
+                        NativeScreen::Configured
+                    };
+                    custom.native.show(screen, now);
+                },
+                SplashEvent::Finished { reason, elapsed_ms } => {
+                    self.log.line(format_args!(
+                        "splash finished reason={reason} elapsed_ms={elapsed_ms}"
+                    ));
+                    release |= custom.native.finished(newest, now);
+                },
+            }
+        }
+        if let Some(reason) = custom.native.tick(now, self.released_at) {
+            self.log
+                .line(format_args!("splash native hidden reason={reason}"));
+        }
+        if release && let Some(s) = self.state.as_mut() {
+            let size = PhysicalSize::new(s.surface_config.width, s.surface_config.height);
+            let requested = s.producer.resize(size);
+            self.log.line(format_args!(
+                "splash fresh-frame requested ok={}",
+                requested.is_ok()
+            ));
+        }
+    }
+
     /// Startup preparation still holding the startup screen over the released game.
     fn prepare_held(&self) -> bool {
         !self.prepare_ended
@@ -3220,6 +3424,13 @@ impl Probe {
     /// Whether page input is forwarded: after the accepted load-end, and in the packaged
     /// launch only once the startup screen gave way to the game.
     fn input_ready(&self) -> bool {
+        // Custom startup screen: once the page shows; its overlay holds input back itself.
+        if let Some(custom) = self.custom_splash.as_ref()
+            && self.options.player
+        {
+            return custom.native.shown().is_none()
+                && self.gate.is_some_and(|gate| gate.failure().is_none());
+        }
         if self.options.player {
             self.gate.is_some_and(StartupGate::released) && !self.prepare_held()
         } else {
@@ -3700,9 +3911,42 @@ fn splash_commands(
     target: &wgpu::Texture,
     background: wgpu::Color,
     splash: &Splash,
-    failed: bool,
+    screen: Screen,
 ) -> wgpu::CommandBuffer {
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut sources = Vec::with_capacity(4);
+    if let (Screen::Configured, Some(custom)) = (screen, splash.custom.as_ref()) {
+        // Custom startup screen, `background`/`image`: the image (1:1) and the bar, centred.
+        let [image_at, bar_at] = splash_layout(
+            target.width(),
+            target.height(),
+            [
+                custom.image.as_ref().map(|(_, size)| *size),
+                custom.bar.then_some(BAR_SIZE),
+            ],
+            SPLASH_GAP,
+        );
+        if let (Some((view, size)), Some(at)) = (custom.image.as_ref(), image_at) {
+            sources.push(BlitSource {
+                view,
+                size: *size,
+                at,
+            });
+        }
+        push_bar(&mut sources, splash, bar_at);
+        return blit.encode(
+            host,
+            &view,
+            wgpu::LoadOp::Clear(custom.background),
+            &sources,
+            true,
+        );
+    }
+    let (failed, bar) = match screen {
+        Screen::Failed => (true, false),
+        Screen::Roves { bar } => (false, bar),
+        Screen::Configured => (false, true),
+    };
     let (logo, wordmark) = if failed {
         (splash.failed.as_ref(), splash.wordmark_failed.as_ref())
     } else {
@@ -3714,11 +3958,10 @@ fn splash_commands(
         [
             logo.map(|_| (LOGO_PX, LOGO_PX)),
             wordmark.map(|_| WORDMARK_SIZE),
-            (!failed).then_some(BAR_SIZE),
+            bar.then_some(BAR_SIZE),
         ],
         SPLASH_GAP,
     );
-    let mut sources = Vec::with_capacity(4);
     if let (Some(view), Some(at)) = (logo, logo_at) {
         sources.push(BlitSource {
             view,
@@ -3733,22 +3976,26 @@ fn splash_commands(
             at,
         });
     }
-    if let Some((x, y)) = bar_at {
-        sources.push(BlitSource {
-            view: &splash.track,
-            size: BAR_SIZE,
-            at: (x, y),
-        });
-        let elapsed = splash.started.elapsed().as_millis();
-        if let Some((offset, width)) = splash_indicator(BAR_SIZE.0, elapsed) {
-            sources.push(BlitSource {
-                view: &splash.indicator,
-                size: (width, BAR_SIZE.1),
-                at: (x + offset, y),
-            });
-        }
-    }
+    push_bar(&mut sources, splash, bar_at);
     blit.encode(host, &view, wgpu::LoadOp::Clear(background), &sources, true)
+}
+
+/// The indeterminate loading bar at `bar_at` (track, then the moving segment).
+fn push_bar<'a>(sources: &mut Vec<BlitSource<'a>>, splash: &'a Splash, bar_at: Option<(u32, u32)>) {
+    let Some((x, y)) = bar_at else { return };
+    sources.push(BlitSource {
+        view: &splash.track,
+        size: BAR_SIZE,
+        at: (x, y),
+    });
+    let elapsed = splash.started.elapsed().as_millis();
+    if let Some((offset, width)) = splash_indicator(BAR_SIZE.0, elapsed) {
+        sources.push(BlitSource {
+            view: &splash.indicator,
+            size: (width, BAR_SIZE.1),
+            at: (x + offset, y),
+        });
+    }
 }
 
 /// GPU blit of the composed frame onto the window surface.

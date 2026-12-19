@@ -73,6 +73,103 @@ pub struct HostConfig {
     /// Startup preparation (README "Startup preparation"); `None` answers "not
     /// needed".
     pub prepare: Option<Arc<Prepare>>,
+    /// Custom startup screen (README "Custom startup screen"); `None`: no splash declared.
+    pub splash: Option<Arc<Splash>>,
+}
+
+/// What the page's custom startup screen asks of the player's native screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeRequest {
+    /// Let the page (the overlay) replace the native screen.
+    Release,
+    /// Show a native screen again: the Roves one (`roves`) or the configured one.
+    Show { roves: bool, bar: bool },
+}
+
+/// One message of the page's startup screen, drained by the player's main loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SplashEvent {
+    /// The overlay painted its first content (`core/splash_attached`).
+    Attached,
+    Native(NativeRequest),
+    /// The overlay is gone (`core/splash_finished`): `done`, `error` or `cap`.
+    Finished {
+        reason: String,
+        elapsed_ms: u64,
+    },
+}
+
+/// Custom startup screen (`roves-game.json` `splash`): `core/splash_state` tells the page's
+/// runtime (`@drincs/roves-api/splash`) the game and the native mode; the page's messages
+/// queue here until the main loop drains them ([`Splash::drain`]).
+#[derive(Debug)]
+pub struct Splash {
+    state: Value,
+    events: Mutex<Vec<SplashEvent>>,
+}
+
+impl Splash {
+    /// `state`: the `core/splash_state` answer (`game`, `mode`, `hold`, `prepare`).
+    pub fn new(state: Value) -> Self {
+        Self {
+            state,
+            events: Mutex::default(),
+        }
+    }
+
+    /// The page's messages since the last call, in order.
+    pub fn drain(&self) -> Vec<SplashEvent> {
+        std::mem::take(&mut *self.events.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn push(&self, event: SplashEvent) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        // A page cannot grow the queue without bound between two loop turns.
+        if events.len() < 64 {
+            events.push(event);
+        }
+    }
+
+    fn call(&self, cmd: &str, call: &Call<'_>) -> Reply {
+        if cmd == "splash_state" {
+            return Reply::Json(self.state.clone());
+        }
+        if !call.post() {
+            return Reply::Error(StatusCode::METHOD_NOT_ALLOWED, "POST only");
+        }
+        match cmd {
+            "splash_attached" => self.push(SplashEvent::Attached),
+            "splash_native" => {
+                let request = match call.arg("action") {
+                    Some("release" | "hide") => NativeRequest::Release,
+                    Some("show") => NativeRequest::Show {
+                        roves: call.arg("screen") == Some("roves"),
+                        bar: call.arg("bar") != Some("false"),
+                    },
+                    _ => return Reply::Error(StatusCode::BAD_REQUEST, "action: release or show"),
+                };
+                self.push(SplashEvent::Native(request));
+            },
+            "splash_finished" => {
+                let reason = call
+                    .arg("reason")
+                    .filter(|r| {
+                        !r.is_empty() && r.len() <= 16 && r.bytes().all(|b| b.is_ascii_lowercase())
+                    })
+                    .unwrap_or("done");
+                let elapsed_ms = call
+                    .arg("elapsed_ms")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                self.push(SplashEvent::Finished {
+                    reason: reason.to_owned(),
+                    elapsed_ms,
+                });
+            },
+            _ => return Reply::Error(StatusCode::NOT_FOUND, "unknown command"),
+        }
+        Reply::Json(Value::Bool(true))
+    }
 }
 
 /// Startup preparation: at every launch, a game that declares `"prepare": true` in
@@ -182,6 +279,7 @@ impl HostApi {
                 engine_version: config.engine_version,
                 request_exit: config.request_exit,
                 prepare: config.prepare,
+                splash: config.splash,
             }),
         );
         modules.insert("saves", Arc::new(saves));
@@ -337,11 +435,19 @@ struct Core {
     engine_version: String,
     request_exit: Arc<dyn Fn(&'static str) + Send + Sync>,
     prepare: Option<Arc<Prepare>>,
+    splash: Option<Arc<Splash>>,
 }
 
 impl Module for Core {
     fn call(&self, cmd: &str, call: &Call<'_>) -> Reply {
         match cmd {
+            "splash_state" | "splash_attached" | "splash_native" | "splash_finished" => {
+                match self.splash.as_deref() {
+                    Some(splash) => splash.call(cmd, call),
+                    None if cmd == "splash_state" => Reply::Json(Value::Null),
+                    None => Reply::Error(StatusCode::NOT_FOUND, "no splash declared"),
+                }
+            },
             "is_available" => Reply::Json(Value::Bool(true)),
             "prepare_needed" => Reply::Json(Value::Bool(
                 self.prepare.as_deref().is_some_and(Prepare::holding),
@@ -1089,6 +1195,7 @@ mod tests {
             engine_version: "test-engine".into(),
             request_exit: Arc::new(move |_| flag.store(true, Ordering::SeqCst)),
             prepare: None,
+            splash: None,
         };
         let Reply::Json(info) = call(&core, Method::GET, "system_info", None, b"") else {
             panic!("system_info");
@@ -1114,6 +1221,7 @@ mod tests {
             engine_version: "test-engine".into(),
             request_exit: Arc::new(|_| {}),
             prepare,
+            splash: None,
         };
         // No preparation (other players, warm cache, or a game that does not declare it).
         for prepare in [None, Some(Arc::new(Prepare::new(false)))] {
@@ -1147,6 +1255,97 @@ mod tests {
             call(&core, Method::POST, "prepare_needed", None, b""),
             Reply::Json(json!(false))
         );
+    }
+
+    #[test]
+    fn splash_commands() {
+        let core = |splash: Option<Arc<Splash>>| Core {
+            engine_version: "test-engine".into(),
+            request_exit: Arc::new(|_| {}),
+            prepare: None,
+            splash,
+        };
+        let ask = |core: &Core, method: Method, cmd: &str, query: &[(&str, &str)]| {
+            let query: Vec<(String, String)> = query
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect();
+            core.call(
+                cmd,
+                &Call {
+                    method: &method,
+                    query: &query,
+                    body: b"",
+                },
+            )
+        };
+        // No splash declared.
+        let none = core(None);
+        assert_eq!(
+            ask(&none, Method::GET, "splash_state", &[]),
+            Reply::Json(Value::Null)
+        );
+        assert_eq!(
+            ask(&none, Method::POST, "splash_attached", &[]),
+            Reply::Error(StatusCode::NOT_FOUND, "no splash declared")
+        );
+        let state = json!({ "mode": "roves", "hold": true });
+        let splash = Arc::new(Splash::new(state.clone()));
+        let core = core(Some(splash.clone()));
+        assert_eq!(
+            ask(&core, Method::GET, "splash_state", &[]),
+            Reply::Json(state)
+        );
+        assert_eq!(
+            ask(&core, Method::GET, "splash_attached", &[]),
+            Reply::Error(StatusCode::METHOD_NOT_ALLOWED, "POST only")
+        );
+        assert_eq!(
+            ask(&core, Method::POST, "splash_native", &[("action", "spin")]),
+            Reply::Error(StatusCode::BAD_REQUEST, "action: release or show")
+        );
+        for (cmd, query) in [
+            ("splash_attached", &[][..]),
+            (
+                "splash_native",
+                &[("action", "show"), ("screen", "roves"), ("bar", "false")][..],
+            ),
+            ("splash_native", &[("action", "release")][..]),
+            (
+                "splash_finished",
+                &[("reason", "cap"), ("elapsed_ms", "1234")][..],
+            ),
+            ("splash_finished", &[("reason", "<script>")][..]),
+        ] {
+            assert_eq!(
+                ask(&core, Method::POST, cmd, query),
+                Reply::Json(json!(true))
+            );
+        }
+        assert_eq!(
+            splash.drain(),
+            [
+                SplashEvent::Attached,
+                SplashEvent::Native(NativeRequest::Show {
+                    roves: true,
+                    bar: false
+                }),
+                SplashEvent::Native(NativeRequest::Release),
+                SplashEvent::Finished {
+                    reason: "cap".into(),
+                    elapsed_ms: 1234
+                },
+                SplashEvent::Finished {
+                    reason: "done".into(),
+                    elapsed_ms: 0
+                },
+            ]
+        );
+        assert!(splash.drain().is_empty());
+        for _ in 0..100 {
+            ask(&core, Method::POST, "splash_attached", &[]);
+        }
+        assert_eq!(splash.drain().len(), 64);
     }
 
     /// A recording stand-in for the player's Steamworks client.
@@ -1350,6 +1549,7 @@ mod tests {
             steam: None,
             mods: None,
             prepare: None,
+            splash: None,
         });
         assert!(status.is_ok());
         let router = api.router(ORIGIN);

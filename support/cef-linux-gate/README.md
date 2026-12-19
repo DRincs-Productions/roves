@@ -245,7 +245,8 @@ first game frame. The page-marker bootstrap document's frames stay behind it. Re
 the first game frame after the accepted load-end, or by the "settled" frame for static
 pages: `gate: startup screen released`, just before `gate: first game frame ...`. On the
 hosted runner the frames are CEF's software output (section "Software paint"), so the
-release is exercised there too.
+release is exercised there too. A game packaged with `--splash` gets its native mode and the
+overlay hand-off of the Windows player (section "Custom startup screen" there).
 
 ## Application icon
 

@@ -41,7 +41,15 @@ pub(crate) const BOOTSTRAP_URL: &str = "about:blank";
 /// read-only, non-configurable properties: [`HOST_MARKER`] always, [`PAGE_MARKER`] (`true`)
 /// only with `mcp`. `None` for anything but `http://127.0.0.1:<port>`, so the origin literal
 /// never needs escaping.
-pub(crate) fn page_marker_script(origin: &str, mcp: bool) -> Option<String> {
+///
+/// With `splash` (the game's custom startup screen module, a path inside the game, README
+/// "Custom startup screen") it also guards page input and loads the module: capture
+/// listeners on `window`, registered before any page script so they run first, drop every
+/// input event that does not target the overlay while the startup screen is up; the
+/// read-only [`SPLASH_HOOK`] lets `@drincs/roves-api/splash` name its overlay and end the
+/// guard. A module that fails to load ends the guard and reports `splash_finished` (`error`),
+/// so the game is never left behind a dead startup screen.
+pub(crate) fn page_marker_script(origin: &str, mcp: bool, splash: Option<&str>) -> Option<String> {
     let port = origin.strip_prefix("http://127.0.0.1:")?;
     if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -60,9 +68,38 @@ pub(crate) fn page_marker_script(origin: &str, mcp: bool) -> Option<String> {
     } else {
         String::new()
     };
+    let splash = match splash {
+        // A JSON string is a valid JS string literal.
+        Some(module) => splash_script(&serde_json::to_string(&format!("/{module}")).ok()?),
+        None => String::new(),
+    };
     Some(format!(
-        "(() => {{ if (window.top !== window || location.origin !== \"{origin}\") return;          {host} {mcp}}})();"
+        "(() => {{ if (window.top !== window || location.origin !== \"{origin}\") return;          {host} {mcp}{splash}}})();"
     ))
+}
+
+/// Page hook of the custom startup screen (`attach(host)`, `end()`).
+pub(crate) const SPLASH_HOOK: &str = "__ROVES_SPLASH__";
+/// Input events held back from the game while its startup screen is up.
+const SPLASH_GUARDED_EVENTS: &str = "[\"keydown\", \"keyup\", \"keypress\", \"pointerdown\", \"pointerup\", \"pointermove\", \"pointercancel\", \"mousedown\", \"mouseup\", \"mousemove\", \"click\", \"dblclick\", \"auxclick\", \"contextmenu\", \"wheel\", \"touchstart\", \"touchmove\", \"touchend\"]";
+
+/// See [`page_marker_script`]; `module` is a JS string literal.
+fn splash_script(module: &str) -> String {
+    format!(
+        " const splash = {{ host: null, active: true }}; const types = {SPLASH_GUARDED_EVENTS}; \
+         const guard = (e) => {{ if (splash.active && !(splash.host !== null && \
+         e.composedPath().includes(splash.host))) {{ e.stopImmediatePropagation(); \
+         if (e.cancelable) e.preventDefault(); }} }}; \
+         for (const t of types) window.addEventListener(t, guard, {{ capture: true, passive: false }}); \
+         const hook = Object.freeze({{ attach(h) {{ if (splash.host === null) splash.host = h; }}, \
+         end() {{ if (!splash.active) return; splash.active = false; \
+         for (const t of types) window.removeEventListener(t, guard, {{ capture: true }}); }} }}); \
+         Object.defineProperty(window, \"{SPLASH_HOOK}\", {{ value: hook, writable: false, \
+         enumerable: false, configurable: false }}); \
+         import({module}).catch((error) => {{ console.error(\"roves splash: the module failed\", error); \
+         hook.end(); fetch(\"/__roves/core/splash_finished?reason=error\", {{ method: \"POST\", \
+         headers: {{ \"X-Roves-Api\": \"1\" }} }}).catch(() => {{}}); }}); "
+    )
 }
 
 /// Lower-case hex of `bytes`.
@@ -535,7 +572,8 @@ mod tests {
     #[test]
     fn the_page_script_is_bounded_to_the_top_level_loopback_origin() {
         for mcp in [false, true] {
-            let script = page_marker_script("http://127.0.0.1:49152", mcp).unwrap();
+            let script = page_marker_script("http://127.0.0.1:49152", mcp, None).unwrap();
+            assert!(!script.contains(SPLASH_HOOK));
             assert!(script.contains("window.top !== window"));
             assert!(script.contains("location.origin !== \"http://127.0.0.1:49152\""));
             assert!(script.contains(&format!(
@@ -568,9 +606,33 @@ mod tests {
             "http://127.0.0.1:80\"",
             "http://127.0.0.1:8a",
         ] {
-            assert_eq!(page_marker_script(origin, true), None, "{origin:?}");
-            assert_eq!(page_marker_script(origin, false), None, "{origin:?}");
+            assert_eq!(page_marker_script(origin, true, None), None, "{origin:?}");
+            assert_eq!(page_marker_script(origin, false, None), None, "{origin:?}");
         }
+    }
+
+    #[test]
+    fn the_page_script_guards_input_and_loads_the_splash() {
+        let script = page_marker_script(
+            "http://127.0.0.1:49152",
+            false,
+            Some("roves-splash/splash.js"),
+        )
+        .unwrap();
+        assert!(script.contains("import(\"/roves-splash/splash.js\")"));
+        assert!(script.contains(&format!(
+            "\"{SPLASH_HOOK}\", {{ value: hook, writable: false,"
+        )));
+        assert!(script.contains("window.addEventListener(t, guard, { capture: true"));
+        assert!(script.contains("splash_finished?reason=error"));
+        // The markers stay bounded to the top-level game document.
+        assert!(script.starts_with(
+            "(() => { if (window.top !== window || location.origin !== \"http://127.0.0.1:49152\") return;"
+        ));
+        // A hostile module path cannot leave the string literal.
+        let script =
+            page_marker_script("http://127.0.0.1:49152", false, Some("a\");alert(1);//")).unwrap();
+        assert!(script.contains(r#"import("/a\");alert(1);//")"#));
     }
 
     #[test]
