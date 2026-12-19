@@ -34,6 +34,25 @@ pub(crate) const HOST_MARKER: &str = "__ROVES__";
 /// loaded only after that registration settled.
 pub(crate) const BOOTSTRAP_URL: &str = "about:blank";
 
+/// `value` as a double-quoted JS string literal (std only: this file is also compiled alone
+/// for its tests). Escapes quotes, backslashes, `<` (no `</script>` hazard), the line
+/// separators U+2028/U+2029 and every control character.
+fn js_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '<' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// Document-start script registered through CDP `Page.addScriptToEvaluateOnNewDocument`
 /// (main world). Chromium runs it in every new document of the page target as soon as its
 /// main-world context exists, before any of the document's own scripts; it defines the
@@ -69,8 +88,7 @@ pub(crate) fn page_marker_script(origin: &str, mcp: bool, splash: Option<&str>) 
         String::new()
     };
     let splash = match splash {
-        // A JSON string is a valid JS string literal.
-        Some(module) => splash_script(&serde_json::to_string(&format!("/{module}")).ok()?),
+        Some(module) => splash_script(&js_string(&format!("/{module}"))),
         None => String::new(),
     };
     Some(format!(
@@ -633,6 +651,10 @@ mod tests {
         let script =
             page_marker_script("http://127.0.0.1:49152", false, Some("a\");alert(1);//")).unwrap();
         assert!(script.contains(r#"import("/a\");alert(1);//")"#));
+        assert_eq!(
+            js_string("a\\b</script>\n\u{2028}"),
+            r#""a\\b\u003c/script>\u000a\u2028""#
+        );
     }
 
     #[test]
