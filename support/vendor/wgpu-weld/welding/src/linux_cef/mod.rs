@@ -224,7 +224,7 @@ impl LinuxCefProducer {
                 ..Default::default()
             };
             let browser_settings = cef::BrowserSettings {
-                windowless_frame_rate: 60,
+                windowless_frame_rate: config.surface.frame_rate as _,
                 background_color: config.surface.cef_background_color(),
                 ..Default::default()
             };
@@ -558,6 +558,16 @@ impl CefSurfaceProducer for LinuxCefProducer {
                 "cookies require the cef-runtime feature",
             ))
         }
+    }
+
+    fn set_frame_rate(&mut self, fps: u32) -> Result<(), WeldError> {
+        #[cfg(feature = "cef-runtime")]
+        if let Some(host) = self.browser.host() {
+            host.set_windowless_frame_rate(fps as _);
+            return Ok(());
+        }
+        let _ = fps;
+        Err(WeldError::BrowserOp("browser is not ready".into()))
     }
 
     fn set_visible(&mut self, visible: bool) -> Result<(), WeldError> {

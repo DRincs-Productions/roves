@@ -18,12 +18,12 @@ pub(crate) const CAPACITY: usize = 128;
 pub(crate) enum Step {
     /// `poll_web_event` until empty, plus handling (and logging) the drained events.
     Events,
+    /// `surface.get_current_texture`.
+    SurfaceAcquire,
     /// The single `acquire_frame` call (mailbox take, plus import when a frame was there).
     AcquireFrame,
     /// The composition blit encode plus its submit.
     Compose,
-    /// `surface.get_current_texture`.
-    SurfaceAcquire,
     /// Encoding and submitting the composed -> surface blit.
     Submit,
     /// `pre_present_notify` + `present`.
@@ -33,9 +33,9 @@ pub(crate) enum Step {
 impl Step {
     pub(crate) const ALL: [Step; 6] = [
         Step::Events,
+        Step::SurfaceAcquire,
         Step::AcquireFrame,
         Step::Compose,
-        Step::SurfaceAcquire,
         Step::Submit,
         Step::Present,
     ];
@@ -367,19 +367,19 @@ mod tests {
         ring.start(origin);
         // Import at 0 (total 17 ms), one 600 ms redraw blocked in acquire_frame, one empty.
         ring.push(
-            &marks(origin, 0, [1, 2, 2, 10, 1, 1]),
+            &marks(origin, 0, [1, 10, 2, 2, 1, 1]),
             Poll::Imported(40),
             true,
             false,
         );
         ring.push(
-            &marks(origin, 18, [1, 600, 2, 1, 1, 1]),
+            &marks(origin, 18, [1, 1, 600, 2, 1, 1]),
             Poll::Empty,
             true,
             false,
         );
         ring.push(
-            &marks(origin, 624, [1, 1, 1, 10, 1, 1]),
+            &marks(origin, 624, [1, 10, 1, 1, 1, 1]),
             Poll::Empty,
             true,
             false,
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(
             format_redraw(0, Some(1_000), r),
             "i=0 phase=sample start_us=2000 outside_before_us=1000 total_us=21000 \
-             events_us=1000 acquire_frame_us=2000 compose_us=3000 surface_acquire_us=4000 \
+             events_us=1000 surface_acquire_us=2000 acquire_frame_us=3000 compose_us=4000 \
              submit_us=5000 present_us=6000 poll=generation:9 presented=true"
         );
         assert!(format_redraw(0, None, r).contains("outside_before_us=- "));

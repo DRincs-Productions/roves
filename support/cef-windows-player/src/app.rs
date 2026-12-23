@@ -665,6 +665,8 @@ struct Options {
     /// `--roves-sustained`: after the initial check, warmup then one timed sample at the
     /// fixed initial size, no resize phase (off by default).
     sustained: bool,
+    /// `--roves-frame-latency` (default 2): frames queued to the swap chain, for comparisons.
+    frame_latency: u32,
     /// `--roves-warmup-ms` (default 10000).
     warmup: Duration,
     /// `--roves-sample-ms` (default 30000).
@@ -897,6 +899,7 @@ impl Options {
             keep_open: false,
             timings: false,
             sustained: false,
+            frame_latency: 2,
             warmup: Duration::from_secs(10),
             sample: Duration::from_secs(30),
             game: None,
@@ -938,6 +941,13 @@ impl Options {
                 "keep-open" => options.keep_open = true,
                 "timings" => options.timings = true,
                 "sustained" => options.sustained = true,
+                "frame-latency" => {
+                    options.frame_latency = value
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=3).contains(n))
+                        .ok_or("--roves-frame-latency must be 1, 2 or 3")?
+                },
                 "warmup-ms" => options.warmup = parse_ms(name, value)?,
                 "sample-ms" => options.sample = parse_ms(name, value)?,
                 "game-dir" => game_dir = Some(value.to_owned()),
@@ -1674,7 +1684,7 @@ impl Probe {
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: self.options.frame_latency,
             alpha_mode: wgpu::CompositeAlphaMode::Opaque,
             view_formats: vec![],
         };
@@ -1715,7 +1725,14 @@ impl Probe {
             let commands =
                 splash_commands(&host, &blit, &shown, background, splash, Screen::Configured);
             host.queue.submit([commands]);
-            let presented = present_to(&surface, &surface_config, &host, &blit, &shown, None, None);
+            let output = surface_frame(&surface, &surface_config, &host);
+            let presented = output.is_some();
+            if let Some(output) = output {
+                let target = output.texture.create_view(&Default::default());
+                host.queue
+                    .submit([present_commands(&host, &blit, &target, &shown)]);
+                output.present();
+            }
             self.log.line(format_args!(
                 "startup screen shown size={}x{} window-shown={visible} presented={presented}",
                 surface_config.width, surface_config.height
@@ -1756,6 +1773,7 @@ impl Probe {
                     initial_url: url,
                     initial_size: size,
                     scale_factor: window.display_scale(),
+                    frame_rate: display_fps(&window),
                     // Fixture: transparent, uncovered page pixels arrive with premultiplied
                     // alpha 0. Game: opaque white where the page paints nothing, as in Chrome.
                     background_color: game.then_some([255, 255, 255]),
@@ -1844,6 +1862,13 @@ impl Probe {
 
         // Ring only: `events` also covers handling and logging the drained events.
         mark(&mut marks, Step::Events);
+        // The swap-chain wait comes first: the page frame taken after it is the newest one,
+        // not one that already aged for up to a refresh interval.
+        let surface_start = now_if(&timings);
+        let output = surface_frame(&s.surface, &s.surface_config, &s.host);
+        // Failed or outdated acquisitions are sampled too: they cost the frame.
+        lap(&mut timings, Stage::Acquire, surface_start);
+        mark(&mut marks, Step::SurfaceAcquire);
         let acquire_start = now_if(&timings);
         let acquired = s.producer.acquire_frame(&s.host);
         mark(&mut marks, Step::AcquireFrame);
@@ -1977,17 +2002,21 @@ impl Probe {
                 s.host.queue.submit([commands]);
                 Some(target)
             },
-            _ => compose(s, timings.as_deref_mut()),
+            _ if self.phase == Phase::Game => None,
+            _ => Some(compose(s, timings.as_deref_mut())),
         };
         mark(&mut marks, Step::Compose);
         let sampling = self.phase == Phase::Sampling;
-        let Some(composed) = composed else {
-            if let (Some(ring), Some(marks)) = (self.stall.as_mut(), marks.as_ref()) {
-                ring.push(marks, poll, false, sampling);
-            }
-            return;
-        };
-        let presented = present(s, &composed, timings.as_deref_mut(), marks.as_mut());
+        let presented = output.is_some();
+        if let Some(output) = output {
+            present(
+                s,
+                output,
+                composed.as_ref(),
+                timings.as_deref_mut(),
+                marks.as_mut(),
+            );
+        }
         if presented {
             s.presented += 1;
             if s.presented == 1 {
@@ -2026,7 +2055,9 @@ impl Probe {
             Phase::Initial if ready => {
                 self.report_smoke_timings("initial");
                 let (checks, failures) = (self.checks, self.failures);
-                self.check("initial", &composed);
+                if let Some(composed) = &composed {
+                    self.check("initial", composed);
+                }
                 let passed = self.checks > checks && self.failures == failures;
                 if self.options.sustained {
                     if passed {
@@ -2062,7 +2093,9 @@ impl Probe {
             },
             Phase::Resizing if ready => {
                 self.report_smoke_timings("resized");
-                self.check("resized", &composed);
+                if let Some(composed) = &composed {
+                    self.check("resized", composed);
+                }
                 self.close();
             },
             // Not bounded by --roves-timeout-ms: bounded by warmup + sample, and stall-checked.
@@ -3802,6 +3835,18 @@ impl Probe {
                 win_event: WindowEvent::PixelSizeChanged(_, _) | WindowEvent::DisplayChanged(_),
                 ..
             } if s.suspended_since.is_none() => {
+                if matches!(
+                    event,
+                    Event::Window {
+                        win_event: WindowEvent::DisplayChanged(_),
+                        ..
+                    }
+                ) {
+                    let fps = display_fps(&s.window);
+                    let result = s.producer.set_frame_rate(fps);
+                    self.log
+                        .line(format_args!("frame rate fps={fps} result={result:?}"));
+                }
                 let size = pixel_size(&s.window);
                 self.resized(size);
             },
@@ -3843,29 +3888,24 @@ fn pixel_size(window: &Window) -> PhysicalSize<u32> {
     PhysicalSize::new(width, height)
 }
 
-/// Composes the current frame into a texture of the surface size. Returns `None` while there
-/// is nothing to present yet.
-fn compose(s: &mut State, mut timings: Option<&mut Timings>) -> Option<wgpu::Texture> {
+/// Composes the current frame into a texture of the surface size.
+fn compose(s: &mut State, mut timings: Option<&mut Timings>) -> wgpu::Texture {
     let start = now_if(&timings);
     let size = (s.surface_config.width, s.surface_config.height);
     let target = composed_target_of(&s.host, &mut s.composed_target, size);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let source = s.frame.as_ref().map(|f| BlitSource {
-        view: &f.view,
-        size: (f.size.width, f.size.height),
-        at: (0, 0),
-    });
+    let source = s.frame.as_ref().map(page_source);
     let commands = s.blit.encode(
         &s.host,
         &view,
         wgpu::LoadOp::Clear(s.background),
         source.as_slice(),
-        true,
+        &s.blit.over,
     );
     let submit = lap(&mut timings, Stage::Compose, start);
     s.host.queue.submit([commands]);
     lap(&mut timings, Stage::ComposeSubmit, submit);
-    Some(target)
+    target
 }
 
 /// The composed target of `(width, height)`, recreated when the size changed.
@@ -3939,7 +3979,7 @@ fn splash_commands(
             &view,
             wgpu::LoadOp::Clear(custom.background),
             &sources,
-            true,
+            &blit.over,
         );
     }
     let (failed, bar) = match screen {
@@ -3977,7 +4017,13 @@ fn splash_commands(
         });
     }
     push_bar(&mut sources, splash, bar_at);
-    blit.encode(host, &view, wgpu::LoadOp::Clear(background), &sources, true)
+    blit.encode(
+        host,
+        &view,
+        wgpu::LoadOp::Clear(background),
+        &sources,
+        &blit.over,
+    )
 }
 
 /// The indeterminate loading bar at `bar_at` (track, then the moving segment).
@@ -3999,68 +4045,94 @@ fn push_bar<'a>(sources: &mut Vec<BlitSource<'a>>, splash: &'a Splash, bar_at: O
 }
 
 /// GPU blit of the composed frame onto the window surface.
-fn present(
-    s: &mut State,
-    composed: &wgpu::Texture,
-    timings: Option<&mut Timings>,
-    marks: Option<&mut Marks>,
-) -> bool {
-    present_to(
-        &s.surface,
-        &s.surface_config,
-        &s.host,
-        &s.blit,
-        composed,
-        timings,
-        marks,
-    )
-}
-
-fn present_to(
+/// Waits for the swap chain and returns its next texture, or `None` when the surface could
+/// not provide one (a lost or outdated surface is reconfigured for the next turn).
+fn surface_frame(
     surface: &wgpu::Surface<'static>,
     surface_config: &wgpu::SurfaceConfiguration,
     host: &HostWgpuContext,
-    blit: &Blit,
-    composed: &wgpu::Texture,
-    mut timings: Option<&mut Timings>,
-    mut marks: Option<&mut Marks>,
-) -> bool {
-    let start = now_if(&timings);
-    let current = surface.get_current_texture();
-    // Failed or outdated acquisitions are sampled too: they cost the frame.
-    let since = lap(&mut timings, Stage::Acquire, start);
-    mark_ref(&mut marks, Step::SurfaceAcquire);
-    let output = match current {
-        wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+) -> Option<wgpu::SurfaceTexture> {
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+            Some(t)
+        },
         wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
             surface.configure(&host.device, surface_config);
-            return false;
+            None
         },
-        _ => return false,
-    };
+        _ => None,
+    }
+}
+
+/// Presents `composed`, or with `None` the page's current frame drawn straight onto the
+/// surface (game mode without a startup screen: one blit instead of two).
+fn present(
+    s: &State,
+    output: wgpu::SurfaceTexture,
+    composed: Option<&wgpu::Texture>,
+    mut timings: Option<&mut Timings>,
+    mut marks: Option<&mut Marks>,
+) {
+    let start = now_if(&timings);
     let target = output
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
-    let source = composed.create_view(&wgpu::TextureViewDescriptor::default());
-    let commands = blit.encode(
-        host,
-        &target,
-        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-        &[BlitSource {
-            view: &source,
-            size: (composed.width(), composed.height()),
-            at: (0, 0),
-        }],
-        false,
-    );
-    let since = lap(&mut timings, Stage::PresentEncode, since);
-    host.queue.submit([commands]);
+    let commands = match composed {
+        Some(composed) => present_commands(&s.host, &s.blit, &target, composed),
+        None => s.blit.encode(
+            &s.host,
+            &target,
+            wgpu::LoadOp::Clear(s.background),
+            s.frame.as_ref().map(page_source).as_slice(),
+            &s.blit.page,
+        ),
+    };
+    let since = lap(&mut timings, Stage::PresentEncode, start);
+    s.host.queue.submit([commands]);
     let since = lap(&mut timings, Stage::Submit, since);
     mark_ref(&mut marks, Step::Submit);
     output.present();
     lap(&mut timings, Stage::Present, since);
     mark_ref(&mut marks, Step::Present);
-    true
+}
+
+/// The composed texture copied 1:1 onto the surface.
+fn present_commands(
+    host: &HostWgpuContext,
+    blit: &Blit,
+    target: &wgpu::TextureView,
+    composed: &wgpu::Texture,
+) -> wgpu::CommandBuffer {
+    blit.encode(
+        host,
+        target,
+        wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        &[BlitSource {
+            view: &composed.create_view(&wgpu::TextureViewDescriptor::default()),
+            size: (composed.width(), composed.height()),
+            at: (0, 0),
+        }],
+        &blit.present,
+    )
+}
+
+/// The imported page frame, 1:1 at the top-left corner.
+fn page_source(frame: &ImportedTexture) -> BlitSource<'_> {
+    BlitSource {
+        view: &frame.view,
+        size: (frame.size.width, frame.size.height),
+        at: (0, 0),
+    }
+}
+
+/// Refresh rate of the window's display, rounded up (59.94 Hz -> 60) so CEF never paints
+/// slower than the screen; 60 when SDL does not know it.
+fn display_fps(window: &Window) -> u32 {
+    window
+        .get_display()
+        .and_then(|display| display.get_mode())
+        .map_or(60, |mode| mode.refresh_rate.ceil() as u32)
+        .max(60)
 }
 
 /// Stall ring: ends `step` now while the redraw is traced (warmup/sample of
@@ -4096,6 +4168,8 @@ fn lap(
 
 struct Blit {
     present: wgpu::RenderPipeline,
+    /// The page frame straight onto the surface, blended over the clear colour.
+    page: wgpu::RenderPipeline,
     over: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
@@ -4135,6 +4209,10 @@ impl Blit {
         };
         Blit {
             present: pipeline(surface_format, None),
+            page: pipeline(
+                surface_format,
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            ),
             over: pipeline(
                 COMPOSED_FORMAT,
                 Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -4147,8 +4225,8 @@ impl Blit {
     }
 
     /// Encodes one render pass on `target`: `load`, then each source drawn in order at its
-    /// `(width, height)` with its top-left corner at `at` (with premultiplied blending when
-    /// `over`). A source whose size equals its texture is copied 1:1; the startup screen's
+    /// `(width, height)` with its top-left corner at `at`, through `pipeline` (one of `self`'s,
+    /// matching the target's format). A source whose size equals its texture is copied 1:1; the startup screen's
     /// 1x1 loading-bar textures are stretched to a flat rectangle. The caller submits it.
     fn encode(
         &self,
@@ -4156,9 +4234,8 @@ impl Blit {
         target: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
         sources: &[BlitSource<'_>],
-        over: bool,
+        pipeline: &wgpu::RenderPipeline,
     ) -> wgpu::CommandBuffer {
-        let pipeline = if over { &self.over } else { &self.present };
         let bind_groups: Vec<_> = sources
             .iter()
             .map(|source| {

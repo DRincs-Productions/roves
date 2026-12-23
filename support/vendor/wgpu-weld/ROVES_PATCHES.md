@@ -177,6 +177,33 @@ References: CEF 154 `cef_jsdialog_handler_t`, `cef_dialog_handler_t`, as generat
 Regression tests: `welding/src/dialogs.rs` unit tests (ids, opt-in); end to end the Roves
 player CI (not yet automated: a dialog needs a click on an SDL message box).
 
+### 5. Windows frame hand-off: a wait that waits, and no wait on the host thread
+
+Problem: `D3d11CallbackFrameCopier::flush_and_wait_for_gpu` polled a D3D11 event query and
+stopped at `GetData(..).is_ok()`. A pending query answers `S_FALSE`, a success HRESULT that
+windows-rs maps to `Ok(())`, so the function returned at once and CEF could recycle its pooled
+texture while the copy was still queued. On the host side `import_owned_dx12_callback_frame`
+blocked the window thread on every frame until its 1-texel cache-visibility copy had run.
+
+Change (`native_frame/dx12.rs`): the copier signals an `ID3D11Fence` after the copy and waits
+for its event (`SetEventOnCompletion`, 2 s limit; needs D3D11.4, Windows 10 1703). The import
+submits the 1-texel copy without waiting: the host samples the texture in a later submission
+of the same queue.
+
+Upstream state: 0.15.1 fixes the query check (`data != 0`, with 1 ms sleeps between polls) and
+drops the host wait only in its new reusable-texture path. Removal: when the player moves to
+that release and its pool measures at least as well.
+
+### 6. Configurable frame rate
+
+Problem: all three producers hard-code `windowless_frame_rate: 60`, so games stay at 60 fps on
+faster displays.
+
+Change: `CefSurfaceConfig::frame_rate` (default 60, upstream behaviour) and
+`CefSurfaceProducer::set_frame_rate` (`CefBrowserHost::SetWindowlessFrameRate`) in the three
+backends. Only the Windows player sets them so far. Upstream main still hard-codes 60.
+Removal: when upstream exposes the rate.
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:

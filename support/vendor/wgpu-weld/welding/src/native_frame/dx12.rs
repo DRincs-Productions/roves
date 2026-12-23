@@ -16,7 +16,10 @@ use super::*;
 pub struct D3d11CallbackFrameCopier {
     device: windows::Win32::Graphics::Direct3D11::ID3D11Device,
     device1: windows::Win32::Graphics::Direct3D11::ID3D11Device1,
-    context: windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext,
+    context: windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext4,
+    copy_fence: windows::Win32::Graphics::Direct3D11::ID3D11Fence,
+    copy_done: std::os::windows::io::OwnedHandle,
+    copy_value: std::sync::atomic::AtomicU64,
 }
 
 impl D3d11CallbackFrameCopier {
@@ -30,11 +33,13 @@ impl D3d11CallbackFrameCopier {
                         D3D_FEATURE_LEVEL_11_1,
                     },
                     Direct3D11::{
-                        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
-                        ID3D11Device, ID3D11Device1, ID3D11DeviceContext,
+                        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_FENCE_FLAG_NONE, D3D11_SDK_VERSION,
+                        D3D11CreateDevice, ID3D11Device, ID3D11Device1, ID3D11Device5,
+                        ID3D11DeviceContext, ID3D11DeviceContext4, ID3D11Fence,
                     },
                     Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4},
                 },
+                System::Threading::CreateEventW,
             },
             core::Interface,
         };
@@ -87,10 +92,35 @@ impl D3d11CallbackFrameCopier {
             .cast::<ID3D11Device1>()
             .map_err(|err| ImportError::Hal(format!("ID3D11Device1 cast failed: {err}")))?;
 
+        // D3D11.4 (Windows 10 1703 and later): fence signalled after each copy.
+        let context = context
+            .cast::<ID3D11DeviceContext4>()
+            .map_err(|err| ImportError::Hal(format!("ID3D11DeviceContext4 cast failed: {err}")))?;
+        let mut copy_fence: Option<ID3D11Fence> = None;
+        // SAFETY: `device` is live and the out pointer is valid for the call.
+        unsafe {
+            device
+                .cast::<ID3D11Device5>()
+                .and_then(|device| device.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut copy_fence))
+        }
+        .map_err(|err| ImportError::Hal(format!("D3D11 CreateFence failed: {err}")))?;
+        let copy_fence =
+            copy_fence.ok_or_else(|| ImportError::Hal("D3D11 CreateFence returned null".into()))?;
+        // SAFETY: an unnamed auto-reset event; the returned handle is owned here only.
+        let copy_done = unsafe {
+            use std::os::windows::io::FromRawHandle;
+            let event = CreateEventW(None, false, false, None)
+                .map_err(|err| ImportError::Hal(format!("CreateEventW failed: {err}")))?;
+            std::os::windows::io::OwnedHandle::from_raw_handle(event.0)
+        };
+
         Ok(Self {
             device,
             device1,
             context,
+            copy_fence,
+            copy_done,
+            copy_value: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -173,48 +203,38 @@ impl D3d11CallbackFrameCopier {
         ))
     }
 
+    /// Blocks until the GPU finished the copy, so CEF may recycle its pooled source.
+    ///
+    /// Roves change: a D3D11 fence and an event. The previous event-query loop never waited:
+    /// `GetData` answers `S_FALSE` while the copy is pending, which windows-rs maps to `Ok`.
     fn flush_and_wait_for_gpu(&self) -> Result<(), ImportError> {
-        use windows::Win32::Graphics::Direct3D11::{D3D11_QUERY_DESC, D3D11_QUERY_EVENT};
+        use std::os::windows::io::AsRawHandle;
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::WaitForSingleObject;
 
-        let mut query = None;
-        unsafe {
-            self.device
-                .CreateQuery(
-                    &D3D11_QUERY_DESC {
-                        Query: D3D11_QUERY_EVENT,
-                        MiscFlags: 0,
-                    },
-                    Some(&mut query),
-                )
-                .map_err(|err| ImportError::Hal(format!("D3D11 CreateQuery failed: {err}")))?;
-        }
-        let query =
-            query.ok_or_else(|| ImportError::Hal("D3D11 CreateQuery returned null".into()))?;
-        unsafe {
-            self.context.End(&query);
+        let hal = |what: &str, err: windows::core::Error| {
+            ImportError::Hal(format!("D3D11 copy fence {what} failed: {err}"))
+        };
+        let value = self.copy_value.fetch_add(1, Ordering::Relaxed) + 1;
+        let event = HANDLE(self.copy_done.as_raw_handle());
+        // SAFETY: the context, fence and event are owned by `self` and outlive the wait.
+        let waited = unsafe {
+            self.context
+                .Signal(&self.copy_fence, value)
+                .map_err(|err| hal("Signal", err))?;
             self.context.Flush();
-        }
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            let mut data: u32 = 0;
-            let result = unsafe {
-                self.context.GetData(
-                    &query,
-                    Some(&mut data as *mut _ as *mut std::ffi::c_void),
-                    std::mem::size_of::<u32>() as u32,
-                    0,
-                )
-            };
-            if result.is_ok() {
-                return Ok(());
-            }
-            if std::time::Instant::now() > deadline {
-                return Err(ImportError::Hal(
-                    "D3D11 GPU copy timed out after 2 seconds".into(),
-                ));
-            }
-            std::thread::yield_now();
+            self.copy_fence
+                .SetEventOnCompletion(value, event)
+                .map_err(|err| hal("SetEventOnCompletion", err))?;
+            WaitForSingleObject(event, 2000)
+        };
+        if waited == WAIT_OBJECT_0 {
+            Ok(())
+        } else {
+            Err(ImportError::Hal(
+                "D3D11 GPU copy timed out after 2 seconds".into(),
+            ))
         }
     }
 }
@@ -275,15 +295,10 @@ impl WgpuTextureImporter {
                 depth_or_array_layers: 1,
             },
         );
-        let submission = ctx.queue.submit([encoder.finish()]);
-        ctx.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|err| {
-                ImportError::Hal(format!("waiting for D3D12 cache flush failed: {err}"))
-            })?;
+        // Roves change: no CPU wait. The host samples the texture in a later submission of this
+        // same queue, so the GPU already runs this copy first (upstream's reusable path does the
+        // same since 0.15.1).
+        ctx.queue.submit([encoder.finish()]);
         Ok(imported)
     }
 

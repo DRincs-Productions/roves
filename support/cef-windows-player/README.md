@@ -371,7 +371,7 @@ and `PresentMode`; record per-process CPU and GPU (Task Manager or PresentMon's 
 telemetry if the version provides it). The probe's `timings phase=game` adds host-thread
 stages for the probe only; Chrome has no equivalent here. Not covered by this procedure:
 input-to-photon latency (no instrumented input here), and the probe always pays the capture
-copy, welding's copy and two CPU waits per frame that Chrome does not (see "Differences from
+copy, welding's copy and one CPU wait per frame that Chrome does not (see "Differences from
 Chromium's own model"). Same-target spread across trials must be smaller than the gap before
 calling a difference real; no result is claimed until such runs exist.
 
@@ -1539,18 +1539,22 @@ Log lines: `startup prepare declared=<bool>` and, after a preparation,
    The same `wgpu::Device` and `Queue` go to welding's `HostWgpuContext` (backend must be
    `Dx12`). One device: no second device, no wgpu-core id adoption, no wgpu patch.
 3. `WindowsCefProducer` (welding) creates a windowless browser with
-   `shared_texture_enabled` (accelerated OSR), `windowless_frame_rate = 60`, transparent
+   `shared_texture_enabled` (accelerated OSR), `windowless_frame_rate` = the
+   display's refresh rate (SDL3, updated when the window changes display), transparent
    background, on the fixture `src/fixture.html` loaded as a `data:` URL (no server).
 4. Per paint, CEF calls `OnAcceleratedPaint` with a callback-scoped D3D11 shared NT handle.
    welding duplicates it, takes the keyed mutex and `CopyResource`s it on the GPU into a
-   welding-owned shared texture, waits for that copy with a D3D11 event query, creates an
+   welding-owned shared texture, waits for that copy on a D3D11 fence event, creates an
    NT handle, and grafting (`import_dx12_shared_texture`, d903cfa) opens it on the host's
    D3D12 device and wraps it as a `wgpu::Texture` (`TEXTURE_BINDING | COPY_SRC`). welding
-   then submits a 1-texel copy into an unmapped buffer and waits for it (its documented
-   cache-visibility step for the D3D11 -> D3D12 handoff).
-5. One premultiplied-alpha blit composes the imported texture over a cleared background
+   then submits a 1-texel copy into an unmapped buffer (its documented cache-visibility
+   step for the D3D11 -> D3D12 handoff); the later blit runs after it on the same queue, so
+   the CPU does not wait. The player waits for the swap chain first and imports afterwards,
+   so it shows the newest page frame.
+5. Game mode without a startup screen: one premultiplied-alpha blit draws the imported
+   texture straight onto the surface. Otherwise one premultiplied-alpha blit composes the imported texture over a cleared background
    (red in the fixture checks) into an `Rgba8Unorm` target of the surface size.
-6. A nearest-sampling blit draws the composed texture onto a non-sRGB surface
+6. In that second case a nearest-sampling blit draws the composed texture onto a non-sRGB surface
    (`Bgra8Unorm`/`Rgba8Unorm`, `Opaque`), viewport = source size. Present.
 
 No step maps a buffer or copies pixels to the CPU to present. The only CPU readbacks are
@@ -1619,11 +1623,11 @@ timestamp queries).
 | Stage | Covers |
 | --- | --- |
 | `events` | draining CEF navigation/title events (`poll_web_event` until empty) |
-| `import` | `acquire_frame` calls that returned a frame: mailbox take, grafting's D3D12 open/wrap, welding's 1-texel copy and CPU wait. Calls that found nothing are only counted (`empty_acquire_polls`) |
-| `compose` | encoding the composition blit |
+| `import` | `acquire_frame` calls that returned a frame: mailbox take, grafting's D3D12 open/wrap, welding's 1-texel copy. Calls that found nothing are only counted (`empty_acquire_polls`) |
+| `compose` | encoding the composition blit (startup screen and fixture only; a running game has none) |
 | `compose-submit` | `queue.submit` of the composition blit |
-| `acquire` | `surface.get_current_texture` (blocks on the 2-frame latency limit / vsync with `AutoVsync`); failed acquisitions are sampled too |
-| `present-encode` | encoding the composed -> surface blit |
+| `acquire` | `surface.get_current_texture` (blocks on the frame-latency limit, 2 or `--roves-frame-latency=<1..3>`, / vsync with `AutoVsync`; first step after the events); failed acquisitions are sampled too |
+| `present-encode` | encoding the blit onto the surface |
 | `submit` | `queue.submit` of the surface blit |
 | `present` | `pre_present_notify` + `present` |
 | `frame` | whole redraw from its start to just after `present` |
@@ -2089,17 +2093,18 @@ behaviours above are long-standing.
 Differences from Chromium's own model: Chromium presents through its own compositor and
 DirectComposition; here the frame leaves Chromium as a captured texture and is composed by
 an external renderer, so every frame pays the capture copy inside Chromium, welding's GPU
-copy and two CPU waits (below). That is the cost of keeping Chromium unmodified.
+copy and one CPU wait (below). That is the cost of keeping Chromium unmodified.
 
 ## Limitations and open questions
 
 - Verified on one real GPU (GTX 1050) only; WARP delivers no accelerated OSR frame
   (renderers get `--disable-gpu-compositing`), so CI cannot exercise the import path.
 - Per frame welding creates a D3D11 texture and an NT handle, the host opens it on D3D12,
-  and the CPU waits twice (D3D11 event query in CEF's paint callback on CEF's UI thread; the
-  1-texel D3D12 submission in `acquire_frame` on the host thread). GPU-only data movement,
-  but synchronous. `--roves-timings` measures the host-thread part; real-scene frame pacing
-  remains with the performance flow.
+  and CEF's UI thread waits for the D3D11 copy in the paint callback (fence event).
+  `--roves-timings` measures the host-thread part.
+- Chromium paints on its own timer and the player presents on the display's vsync: the two are
+  not synchronised, so page frames can be replaced before they are shown
+  (`superseded_producer_frames`) while an older one is shown twice (`empty_acquire_polls`).
 - The fixture smoke exercises no input. Real-game mode forwards mouse, wheel, keyboard,
   focus, visibility, scale factor and cursor shape. The ordinary CI game smoke covers only
   loading and lifecycle on WARP. The synthetic CI input gates passed on Windows/WARP in

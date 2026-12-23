@@ -692,6 +692,10 @@ pub struct CefSurfaceConfig {
     /// [`NavigationEvent::NavigationBlocked`]. Sub-frame navigations are not
     /// asked about. See [`crate::MainFrameNavigationPolicy`].
     pub main_frame_navigation_policy: Option<crate::MainFrameNavigationPolicy>,
+    /// Frames per second CEF paints at most (`windowless_frame_rate`); Roves
+    /// change. The default is 60. Follow the display at runtime with
+    /// [`CefSurfaceProducer::set_frame_rate`].
+    pub frame_rate: u32,
 }
 
 impl Default for CefSurfaceConfig {
@@ -709,6 +713,7 @@ impl Default for CefSurfaceConfig {
             download_dir: None,
             scale_factor: 1.0,
             main_frame_navigation_policy: None,
+            frame_rate: 60,
         }
     }
 }
@@ -849,6 +854,14 @@ pub trait CefSurfaceProducer {
     fn set_scale_factor(&mut self, _scale: f32) -> Result<(), WeldError> {
         Err(WeldError::PlatformUnsupported(
             "scale factor is not wired for this producer",
+        ))
+    }
+
+    /// Change [`CefSurfaceConfig::frame_rate`] of the live browser, e.g. after
+    /// the window moves to a display with another refresh rate (Roves change).
+    fn set_frame_rate(&mut self, _fps: u32) -> Result<(), WeldError> {
+        Err(WeldError::PlatformUnsupported(
+            "frame rate is not wired for this producer",
         ))
     }
 
