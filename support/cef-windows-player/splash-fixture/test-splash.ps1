@@ -119,14 +119,14 @@ $held = New-Bundle 'splash-held' 'splash-held.js'
 $background = New-Bundle 'splash-background' 'splash-background.js'
 
 $absent = @('ROVES-CI game click n=2', 'splash finished reason=(cap|error)', 'roves splash: the module failed', ' FAIL ')
-# Ordered: only what the contract fixes. The player's own lines (attached, native hidden,
+# Ordered: only what the contract fixes. The player's own lines (attached, native release, native hidden,
 # startup released) come from other threads and are checked for presence.
 Test-Run 'held' $held `
-  @('splash attached after_ms=\d+', 'splash native hidden reason=frame ', 'startup released generation=\d+ ',
+  @('splash attached after_ms=\d+', 'splash native release$', 'splash native hidden reason=frame ', 'startup released generation=\d+ ',
     'ROVES-CI game loaded', 'exit code=0$') `
   @('splash declared mode=roves hold=true bar=false module=roves-splash/splash\.js$',
     'ROVES-CI splash held shown shadow=true img=240x120 mode=roves roves=true native=shown',
-    'ROVES-CI splash held released native=released', 'splash native release$',
+    'ROVES-CI splash held released native=released',
     'ROVES-CI splash held clicked-during phase=ready', 'splash finished reason=done elapsed_ms=\d+',
     'ROVES-CI splash held finished overlay-gone=true', 'ROVES-CI game click n=1') `
   $absent
