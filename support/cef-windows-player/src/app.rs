@@ -1801,7 +1801,7 @@ impl Probe {
                     initial_url: url,
                     initial_size: size,
                     scale_factor: window.display_scale(),
-                    frame_rate: capture_fps(&window, self.options.display_clock),
+                    frame_rate: display_fps(&window),
                     external_begin_frame: self.options.display_clock,
                     // Fixture: transparent, uncovered page pixels arrive with premultiplied
                     // alpha 0. Game: opaque white where the page paints nothing, as in Chrome.
@@ -3888,7 +3888,7 @@ impl Probe {
                         ..
                     }
                 ) {
-                    let fps = capture_fps(&s.window, self.options.display_clock);
+                    let fps = display_fps(&s.window);
                     let result = s.producer.set_frame_rate(fps);
                     s.half_refresh = half_refresh(&s.window);
                     self.log
@@ -4091,16 +4091,9 @@ fn push_bar<'a>(sources: &mut Vec<BlitSource<'a>>, splash: &'a Splash, bar_at: O
     }
 }
 
-/// GPU blit of the composed frame onto the window surface.
 /// Half the refresh interval of the window's display.
 fn half_refresh(window: &Window) -> Duration {
     Duration::from_secs(1) / (2 * display_fps(window))
-}
-
-/// CEF's frame limit. On the display's clock the page is already paced, and the limit is only
-/// the capturer's minimum period: twice the refresh rate, so jitter never drops a frame.
-fn capture_fps(window: &Window, display_clock: bool) -> u32 {
-    display_fps(window) * if display_clock { 2 } else { 1 }
 }
 
 impl State {

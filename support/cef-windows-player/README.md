@@ -2105,10 +2105,12 @@ copy and one CPU wait (below). That is the cost of keeping Chromium unmodified.
   player asks CEF for the next page frame (`SendExternalBeginFrame`) and shows the newest one it
   has. While the page is animating it first waits up to half a refresh for the frame it asked
   for, so one that lands just late is shown now rather than dropped. Software paint always uses
-  CEF's timer (log line `page frame clock=`). `--roves-frame-clock=timer` restores CEF's own timer at the display's refresh rate, which
-  drifts against vsync: page frames are replaced before they are shown
-  (`superseded_producer_frames`) while older ones are shown twice (`empty_acquire_polls`). CEF
-  154 always tells the page a 60 Hz interval in external frames, whatever the display's rate.
+  CEF's timer (log line `page frame clock=`). `--roves-frame-clock=timer` restores CEF's own
+  timer at the display's refresh rate, which drifts against vsync: page frames are replaced
+  before they are shown (`superseded_producer_frames`) while older ones are shown twice
+  (`empty_acquire_polls`). Needs the Roves CEF from `roves-package-chrome-windows-45`: it gives
+  the page an even timestamp at the display's real interval (`windowless_frame_rate`). The
+  official CEF 154 stamps each external frame with its arrival time and always reports 60 Hz.
 - The fixture smoke exercises no input. Real-game mode forwards mouse, wheel, keyboard,
   focus, visibility, scale factor and cursor shape. The ordinary CI game smoke covers only
   loading and lifecycle on WARP. The synthetic CI input gates passed on Windows/WARP in
