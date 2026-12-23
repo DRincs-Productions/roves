@@ -204,6 +204,16 @@ Change: `CefSurfaceConfig::frame_rate` (default 60, upstream behaviour) and
 backends. Only the Windows player sets them so far. Upstream main still hard-codes 60.
 Removal: when upstream exposes the rate.
 
+### 7. Host-driven page frames (Windows)
+
+Problem: every producer sets `external_begin_frame_enabled: 0`. Windowless Chromium then paints
+on a timer (`DelayBasedBeginFrameSource`), unsynchronised with the host's vsync, so hosts drop
+some page frames and repeat others.
+
+Change: `CefSurfaceConfig::external_begin_frame` (default `false`, upstream behaviour) and
+`CefSurfaceProducer::send_begin_frame` (`CefBrowserHost::SendExternalBeginFrame`) in the Windows
+backend. Removal: when upstream exposes external begin frames.
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:

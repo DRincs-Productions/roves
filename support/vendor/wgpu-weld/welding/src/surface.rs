@@ -696,6 +696,11 @@ pub struct CefSurfaceConfig {
     /// change. The default is 60. Follow the display at runtime with
     /// [`CefSurfaceProducer::set_frame_rate`].
     pub frame_rate: u32,
+    /// The host starts every page frame with
+    /// [`CefSurfaceProducer::send_begin_frame`] instead of CEF's own timer
+    /// (`external_begin_frame_enabled`), so the page follows the display's
+    /// refresh. Off by default. Roves change; Windows producer only.
+    pub external_begin_frame: bool,
 }
 
 impl Default for CefSurfaceConfig {
@@ -714,6 +719,7 @@ impl Default for CefSurfaceConfig {
             scale_factor: 1.0,
             main_frame_navigation_policy: None,
             frame_rate: 60,
+            external_begin_frame: false,
         }
     }
 }
@@ -854,6 +860,15 @@ pub trait CefSurfaceProducer {
     fn set_scale_factor(&mut self, _scale: f32) -> Result<(), WeldError> {
         Err(WeldError::PlatformUnsupported(
             "scale factor is not wired for this producer",
+        ))
+    }
+
+    /// Ask the page for its next frame
+    /// ([`CefSurfaceConfig::external_begin_frame`]). CEF ignores the call while
+    /// the previous frame is still being produced (Roves change).
+    fn send_begin_frame(&mut self) -> Result<(), WeldError> {
+        Err(WeldError::PlatformUnsupported(
+            "external begin frames are not wired for this producer",
         ))
     }
 

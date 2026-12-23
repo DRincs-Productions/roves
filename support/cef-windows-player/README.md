@@ -1539,8 +1539,7 @@ Log lines: `startup prepare declared=<bool>` and, after a preparation,
    The same `wgpu::Device` and `Queue` go to welding's `HostWgpuContext` (backend must be
    `Dx12`). One device: no second device, no wgpu-core id adoption, no wgpu patch.
 3. `WindowsCefProducer` (welding) creates a windowless browser with
-   `shared_texture_enabled` (accelerated OSR), `windowless_frame_rate` = the
-   display's refresh rate (SDL3, updated when the window changes display), transparent
+   `shared_texture_enabled` (accelerated OSR), external begin frames, transparent
    background, on the fixture `src/fixture.html` loaded as a `data:` URL (no server).
 4. Per paint, CEF calls `OnAcceleratedPaint` with a callback-scoped D3D11 shared NT handle.
    welding duplicates it, takes the keyed mutex and `CopyResource`s it on the GPU into a
@@ -2065,7 +2064,7 @@ Scheduling and timing reference, consulted for `--roves-timings` (same revision)
 
 - `components/viz/service/display/display_scheduler.cc` (`DisplayScheduler::DrawAndSwap`
   ~322, `AttemptDrawAndSwap` ~801, "Swap throttled" instant ~717): Viz draws on a
-  BeginFrame deadline and throttles on pending swaps. The probe has no BeginFrame source: it
+  BeginFrame deadline and throttles on pending swaps. The probe is the page's BeginFrame source: it
   redraws continuously (`ControlFlow::Poll`) and is throttled only by the swap chain
   (`desired_maximum_frame_latency = 2`, `AutoVsync`), which surfaces as time in `acquire`.
   That is why `acquire` is its own stage and `frame` is reported next to `present-interval`.
@@ -2102,9 +2101,12 @@ copy and one CPU wait (below). That is the cost of keeping Chromium unmodified.
 - Per frame welding creates a D3D11 texture and an NT handle, the host opens it on D3D12,
   and CEF's UI thread waits for the D3D11 copy in the paint callback (fence event).
   `--roves-timings` measures the host-thread part.
-- Chromium paints on its own timer and the player presents on the display's vsync: the two are
-  not synchronised, so page frames can be replaced before they are shown
-  (`superseded_producer_frames`) while an older one is shown twice (`empty_acquire_polls`).
+- One clock (`--roves-frame-clock=display`, default): every time the swap chain is ready the
+  player asks CEF for the next page frame (`SendExternalBeginFrame`) and shows the newest one it
+  has. `--roves-frame-clock=timer` restores CEF's own timer at the display's refresh rate, which
+  drifts against vsync: page frames are replaced before they are shown
+  (`superseded_producer_frames`) while older ones are shown twice (`empty_acquire_polls`). CEF
+  154 always tells the page a 60 Hz interval in external frames, whatever the display's rate.
 - The fixture smoke exercises no input. Real-game mode forwards mouse, wheel, keyboard,
   focus, visibility, scale factor and cursor shape. The ordinary CI game smoke covers only
   loading and lifecycle on WARP. The synthetic CI input gates passed on Windows/WARP in

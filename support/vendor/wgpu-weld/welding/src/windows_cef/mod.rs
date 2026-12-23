@@ -291,7 +291,7 @@ impl WindowsCefProducer {
                 shared_texture_enabled: i32::from(software.is_none()),
                 // CEF self-drives paints at `windowless_frame_rate`. Setting
                 // this to 1 requires the host to call SendExternalBeginFrame.
-                external_begin_frame_enabled: 0,
+                external_begin_frame_enabled: i32::from(config.surface.external_begin_frame),
                 ..Default::default()
             };
             let browser_settings = cef::BrowserSettings {
@@ -659,6 +659,15 @@ impl CefSurfaceProducer for WindowsCefProducer {
                 "cookies require the cef-runtime feature",
             ))
         }
+    }
+
+    fn send_begin_frame(&mut self) -> Result<(), WeldError> {
+        #[cfg(feature = "cef-runtime")]
+        if let Some(host) = self.browser().and_then(|browser| browser.host()) {
+            host.send_external_begin_frame();
+            return Ok(());
+        }
+        Err(WeldError::BrowserOp("browser is not ready".into()))
     }
 
     fn set_frame_rate(&mut self, fps: u32) -> Result<(), WeldError> {

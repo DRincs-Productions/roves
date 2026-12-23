@@ -667,6 +667,9 @@ struct Options {
     sustained: bool,
     /// `--roves-frame-latency` (default 2): frames queued to the swap chain, for comparisons.
     frame_latency: u32,
+    /// `--roves-frame-clock=display|timer` (default `display`): the page's frames start on the
+    /// display's refresh, or on CEF's own timer (for comparisons).
+    display_clock: bool,
     /// `--roves-warmup-ms` (default 10000).
     warmup: Duration,
     /// `--roves-sample-ms` (default 30000).
@@ -900,6 +903,7 @@ impl Options {
             timings: false,
             sustained: false,
             frame_latency: 2,
+            display_clock: true,
             warmup: Duration::from_secs(10),
             sample: Duration::from_secs(30),
             game: None,
@@ -941,6 +945,13 @@ impl Options {
                 "keep-open" => options.keep_open = true,
                 "timings" => options.timings = true,
                 "sustained" => options.sustained = true,
+                "frame-clock" => {
+                    options.display_clock = match value {
+                        "display" => true,
+                        "timer" => false,
+                        _ => return Err("--roves-frame-clock must be display or timer".into()),
+                    }
+                },
                 "frame-latency" => {
                     options.frame_latency = value
                         .parse()
@@ -1337,6 +1348,9 @@ struct State {
     suspended_since: Option<Instant>,
     /// Loop turns spent suspended (event handling and deadlines only).
     suspended_ticks: u64,
+    /// Last frame asked of the page, and the shortest time to the next one.
+    begin_frame_at: Option<Instant>,
+    half_refresh: Duration,
     /// Resume instant until the first frame is presented after it.
     resumed_at: Option<Instant>,
     /// Resume instant until the first producer frame is imported after it.
@@ -1766,6 +1780,7 @@ impl Probe {
             },
             _ => url,
         };
+        let half_refresh = half_refresh(&window);
         let producer = WindowsCefProducer::new(
             &runtime,
             WindowsCefConfig {
@@ -1773,7 +1788,8 @@ impl Probe {
                     initial_url: url,
                     initial_size: size,
                     scale_factor: window.display_scale(),
-                    frame_rate: display_fps(&window),
+                    frame_rate: capture_fps(&window, self.options.display_clock),
+                    external_begin_frame: self.options.display_clock,
                     // Fixture: transparent, uncovered page pixels arrive with premultiplied
                     // alpha 0. Game: opaque white where the page paints nothing, as in Chrome.
                     background_color: game.then_some([255, 255, 255]),
@@ -1824,6 +1840,8 @@ impl Probe {
             input: game.then(Input::new),
             suspended_since: None,
             suspended_ticks: 0,
+            begin_frame_at: None,
+            half_refresh,
             resumed_at: None,
             resumed_import_at: None,
             background,
@@ -1869,6 +1887,10 @@ impl Probe {
         // Failed or outdated acquisitions are sampled too: they cost the frame.
         lap(&mut timings, Stage::Acquire, surface_start);
         mark(&mut marks, Step::SurfaceAcquire);
+        // The page starts its next frame now, one refresh before it is shown.
+        if self.options.display_clock {
+            s.begin_page_frame();
+        }
         let acquire_start = now_if(&timings);
         let acquired = s.producer.acquire_frame(&s.host);
         mark(&mut marks, Step::AcquireFrame);
@@ -2109,6 +2131,9 @@ impl Probe {
     fn idle(&mut self, mouse: &sdl3::mouse::MouseUtil) {
         let Some(s) = self.state.as_mut() else { return };
         s.suspended_ticks += 1;
+        if self.options.display_clock {
+            s.begin_page_frame();
+        }
         let events = drain_web_events(s);
         if self.handle_web_events(events, mouse) {
             self.deadlines();
@@ -3842,8 +3867,9 @@ impl Probe {
                         ..
                     }
                 ) {
-                    let fps = display_fps(&s.window);
+                    let fps = capture_fps(&s.window, self.options.display_clock);
                     let result = s.producer.set_frame_rate(fps);
+                    s.half_refresh = half_refresh(&s.window);
                     self.log
                         .line(format_args!("frame rate fps={fps} result={result:?}"));
                 }
@@ -4045,6 +4071,35 @@ fn push_bar<'a>(sources: &mut Vec<BlitSource<'a>>, splash: &'a Splash, bar_at: O
 }
 
 /// GPU blit of the composed frame onto the window surface.
+/// Half the refresh interval of the window's display.
+fn half_refresh(window: &Window) -> Duration {
+    Duration::from_secs(1) / (2 * display_fps(window))
+}
+
+/// CEF's frame limit. On the display's clock the page is already paced, and the limit is only
+/// the capturer's minimum period: twice the refresh rate, so jitter never drops a frame.
+fn capture_fps(window: &Window, display_clock: bool) -> u32 {
+    display_fps(window) * if display_clock { 2 } else { 1 }
+}
+
+impl State {
+    /// Asks the page for a frame, at most once per half refresh interval: the swap chain does
+    /// not always block (first frames, failed acquisitions).
+    fn begin_page_frame(&mut self) {
+        let now = Instant::now();
+        if self
+            .begin_frame_at
+            .is_some_and(|at| now - at < self.half_refresh)
+        {
+            return;
+        }
+        // Fails only before the browser exists; the next turn asks again.
+        if self.producer.send_begin_frame().is_ok() {
+            self.begin_frame_at = Some(now);
+        }
+    }
+}
+
 /// Waits for the swap chain and returns its next texture, or `None` when the surface could
 /// not provide one (a lost or outdated surface is reconfigured for the next turn).
 fn surface_frame(
