@@ -2103,7 +2103,9 @@ copy and one CPU wait (below). That is the cost of keeping Chromium unmodified.
   `--roves-timings` measures the host-thread part.
 - One clock (`--roves-frame-clock=display`, default): every time the swap chain is ready the
   player asks CEF for the next page frame (`SendExternalBeginFrame`) and shows the newest one it
-  has. `--roves-frame-clock=timer` restores CEF's own timer at the display's refresh rate, which
+  has. While the page is animating it first waits up to half a refresh for the frame it asked
+  for, so one that lands just late is shown now rather than dropped. Software paint always uses
+  CEF's timer (log line `page frame clock=`). `--roves-frame-clock=timer` restores CEF's own timer at the display's refresh rate, which
   drifts against vsync: page frames are replaced before they are shown
   (`superseded_producer_frames`) while older ones are shown twice (`empty_acquire_polls`). CEF
   154 always tells the page a 60 Hz interval in external frames, whatever the display's rate.

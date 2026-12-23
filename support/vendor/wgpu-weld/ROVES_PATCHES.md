@@ -212,7 +212,9 @@ some page frames and repeat others.
 
 Change: `CefSurfaceConfig::external_begin_frame` (default `false`, upstream behaviour) and
 `CefSurfaceProducer::send_begin_frame` (`CefBrowserHost::SendExternalBeginFrame`) in the Windows
-backend. Removal: when upstream exposes external begin frames.
+backend. `CefSurfaceProducer::wait_frame` waits briefly for the frame that was asked for: a frame
+that lands just after the host's poll otherwise shows the previous one again, and is itself
+replaced by the next. Removal: when upstream exposes external begin frames.
 
 ## Upstream
 

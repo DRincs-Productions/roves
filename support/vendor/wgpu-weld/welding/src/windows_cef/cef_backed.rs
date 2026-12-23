@@ -147,6 +147,7 @@ cef::wrap_render_handler! {
                         *self.handler.popup_slot.lock().unwrap() = Some(frame);
                     } else {
                         *self.handler.frame_slot.lock().unwrap() = Some(frame);
+                        self.handler.frame_ready.notify_one();
                     }
                 }
                 Err(err) => {

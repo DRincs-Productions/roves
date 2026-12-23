@@ -872,6 +872,13 @@ pub trait CefSurfaceProducer {
         ))
     }
 
+    /// Wait up to `timeout` for a page frame that
+    /// [`acquire_frame`](Self::acquire_frame) has not taken yet; `true` when
+    /// there is one. Returns `false` at once where it is not wired (Roves change).
+    fn wait_frame(&self, _timeout: std::time::Duration) -> bool {
+        false
+    }
+
     /// Change [`CefSurfaceConfig::frame_rate`] of the live browser, e.g. after
     /// the window moves to a display with another refresh rate (Roves change).
     fn set_frame_rate(&mut self, _fps: u32) -> Result<(), WeldError> {

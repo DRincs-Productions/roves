@@ -1351,6 +1351,8 @@ struct State {
     /// Last frame asked of the page, and the shortest time to the next one.
     begin_frame_at: Option<Instant>,
     half_refresh: Duration,
+    /// The previous redraw imported a new page frame.
+    page_animating: bool,
     /// Resume instant until the first frame is presented after it.
     resumed_at: Option<Instant>,
     /// Resume instant until the first producer frame is imported after it.
@@ -1780,6 +1782,17 @@ impl Probe {
             },
             _ => url,
         };
+        // Software output stays on CEF's timer: an external begin frame makes Chromium's display
+        // run every time, and there the CPU pays for it.
+        self.options.display_clock &= paint == PaintPath::Accelerated;
+        self.log.line(format_args!(
+            "page frame clock={}",
+            if self.options.display_clock {
+                "display"
+            } else {
+                "timer"
+            }
+        ));
         let half_refresh = half_refresh(&window);
         let producer = WindowsCefProducer::new(
             &runtime,
@@ -1841,6 +1854,7 @@ impl Probe {
             suspended_since: None,
             suspended_ticks: 0,
             begin_frame_at: None,
+            page_animating: false,
             half_refresh,
             resumed_at: None,
             resumed_import_at: None,
@@ -1890,6 +1904,12 @@ impl Probe {
         // The page starts its next frame now, one refresh before it is shown.
         if self.options.display_clock {
             s.begin_page_frame();
+            // The frame asked for one refresh ago may land just after this point. The swap
+            // chain has room for a whole refresh, so a short wait shows it now instead of
+            // repeating the old frame and then dropping this one. Never for a still page.
+            if s.page_animating {
+                s.producer.wait_frame(s.half_refresh);
+            }
         }
         let acquire_start = now_if(&timings);
         let acquired = s.producer.acquire_frame(&s.host);
@@ -1910,6 +1930,7 @@ impl Probe {
             }
         }
         let fresh = matches!(acquired, Ok(Some(_)));
+        s.page_animating = fresh;
         match acquired {
             Ok(Some(frame)) => {
                 s.imported += 1;

@@ -23,6 +23,8 @@
 //! called from the host thread.
 
 #[cfg(feature = "cef-runtime")]
+#[cfg(feature = "cef-runtime")]
+use std::sync::Condvar;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{
     Arc, Mutex,
@@ -66,6 +68,7 @@ pub struct WindowsCefConfig {
 #[derive(Clone)]
 struct WeldRenderHandlerInner {
     frame_slot: Arc<Mutex<Option<Dx12SharedTexture>>>,
+    frame_ready: Arc<Condvar>,
     popup_slot: Arc<Mutex<Option<Dx12SharedTexture>>>,
     popup: Arc<crate::popup::PopupState>,
     cursor: Arc<crate::cursor::LatestCursor>,
@@ -117,6 +120,9 @@ pub struct WindowsCefProducer {
     #[cfg(feature = "cef-runtime")]
     visible: Arc<AtomicBool>,
     frame_slot: Arc<Mutex<Option<Dx12SharedTexture>>>,
+    /// Signalled when the callback stores a frame in `frame_slot`.
+    #[cfg(feature = "cef-runtime")]
+    frame_ready: Arc<Condvar>,
     #[cfg(feature = "cef-runtime")]
     popup_slot: Arc<Mutex<Option<Dx12SharedTexture>>>,
     /// `Some` in software mode (`OnPaint`), see [`crate::cpu_paint`].
@@ -183,6 +189,7 @@ impl WindowsCefProducer {
         {
             let initial_size = config.surface.initial_size;
             let frame_slot = Arc::new(Mutex::new(None));
+            let frame_ready = Arc::new(Condvar::new());
             let next_generation = Arc::new(AtomicU64::new(0));
             let events = Arc::new(WebEventQueue::default());
             let metrics = Arc::new(Mutex::new(crate::view::ViewMetrics::new(
@@ -216,6 +223,7 @@ impl WindowsCefProducer {
             ));
             let inner = WeldRenderHandlerInner {
                 frame_slot: frame_slot.clone(),
+                frame_ready: frame_ready.clone(),
                 popup_slot: popup_slot.clone(),
                 popup: popup.clone(),
                 cursor: cursor.clone(),
@@ -324,6 +332,7 @@ impl WindowsCefProducer {
                 close_requested,
                 visible,
                 frame_slot,
+                frame_ready,
                 popup_slot,
                 software,
                 popup,
@@ -668,6 +677,20 @@ impl CefSurfaceProducer for WindowsCefProducer {
             return Ok(());
         }
         Err(WeldError::BrowserOp("browser is not ready".into()))
+    }
+
+    fn wait_frame(&self, timeout: std::time::Duration) -> bool {
+        #[cfg(feature = "cef-runtime")]
+        if self.software.is_none() {
+            let slot = self.frame_slot.lock().unwrap();
+            let (slot, _) = self
+                .frame_ready
+                .wait_timeout_while(slot, timeout, |frame| frame.is_none())
+                .unwrap();
+            return slot.is_some();
+        }
+        let _ = timeout;
+        false
     }
 
     fn set_frame_rate(&mut self, fps: u32) -> Result<(), WeldError> {
