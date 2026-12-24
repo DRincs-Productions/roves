@@ -26,6 +26,33 @@ sullo stesso hardware e sugli stessi file. La priorità è la fluidità percepit
 5. **Baseline pubblicabile.** Raccogliere risultati ripetibili sul gioco reale e
    riportarli nella wiki con commit, driver e condizioni di prova.
 
+6. **Ritmo dei frame oltre 60 Hz e latenza.** Il ritmo unico (sotto) è provato solo a
+   60 Hz: ripetere a 120/144 Hz e con cambio monitor. Misurare la latenza input-display
+   con e senza `-roves-begin-frame-deadline=66` (trattino singolo: il player rifiuta gli
+   switch `--roves-*` che non conosce).
+7. **CPU del processo principale con il ritmo unico.** In media qualche punto in più del
+   timer (sotto); attribuire il costo (attese GPU in welding, blit, begin frame).
+
+## Ritmo unico pagina/schermo (24 dicembre 2026)
+
+Commit `d3956de2103`, CEF `roves-package-chrome-windows-45`, GTX 1050, 60 Hz, finestra
+1280x720. Tre giri alternati per scena, campioni dopo 22 s dall'avvio (dopo la scansione
+di Defender). "Persi" sono i frame della pagina sostituiti prima di essere mostrati.
+
+| Scena | Persi, `display` | Persi, `timer` | CPU processo principale, `display` / `timer` |
+|---|---|---|---|
+| Leggera | 1-3% | 3-14% | 53% / 47% di un core |
+| GPU | 2% | 9-38% | 53% / 52% |
+| CPU | 1-2% | 9-17% | 40% / 31% |
+
+- Timestamp di `requestAnimationFrame`, 1°-99° percentile: 16,2-16,9 ms (`timer`
+  16,6-16,8; CEF 154 senza la correzione 13,4-21,7).
+- Compromesso: il momento in cui parte il callback è meno regolare (P99 19-23 ms contro
+  18-19), ma il tempo passato alla pagina è regolare.
+- `-roves-begin-frame-deadline=66` (Viz aspetta il frame nuovo) non cambia i frame persi:
+  resta spento.
+- Limiti: una sola GPU, una sola frequenza, contatori del player e non PresentMon.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,
