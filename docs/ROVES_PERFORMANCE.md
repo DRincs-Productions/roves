@@ -53,6 +53,28 @@ di Defender). "Persi" sono i frame della pagina sostituiti prima di essere mostr
   resta spento.
 - Limiti: una sola GPU, una sola frequenza, contatori del player e non PresentMon.
 
+## Finestra diretta: prototipo (26 dicembre 2026)
+
+`cefsimple` (esempio ufficiale di CEF, finestra nativa, stile Alloy) sul nostro CEF
+`roves-package-chrome-windows-45`, contro il player v0.10.2 e Chrome 159. GTX 1050, 60 Hz,
+1280x720, tre giri alternati, campioni dopo 22 s. I frame sono letti dallo schermo (DXGI
+Desktop Duplication di un numero disegnato dalla pagina), non dai contatori del player; il
+ritardo va da `SendInput` al present che mostra il cambiamento. Valori: minimo-massimo.
+
+| | Player v0.10.2 | Finestra diretta | Diretta + `--in-process-gpu --disable-direct-composition` | Chrome 159 |
+|---|---|---|---|---|
+| Ritardo tasto, mediana (tutte le scene) | 74-95 ms | 46-64 ms | 49-80 ms | 32-49 ms |
+| CPU totale, scena leggera | 59-129% | 56-77% | 63-71% | 35-60% |
+| CPU totale, scena GPU | 108-143% | 26-68% | 60-64% | 48-58% |
+| Persi su ~600, leggera / GPU | 0-23 / 7-63 | 0-4 / 0-28 | 0-7 / 0-12 | 0-1 / 0-4 |
+
+- I contatori del player sottostimano i frame persi: dallo schermo sono fino al 5% nella
+  scena leggera e all'11% in quella GPU, contro l'1-3% dei contatori.
+- `--roves-frame-latency=1` riduce il ritardo nella scena GPU (66-79 ms) ma non in quella
+  leggera; `-roves-begin-frame-deadline=66` non aiuta. Nessuna delle due recupera il divario.
+- Da verificare prima di adottarla: overlay di Steam, splash, cattura e input MCP, icone e
+  finestre di dialogo. L'adozione è una decisione dell'utente.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,
