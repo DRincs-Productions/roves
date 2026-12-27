@@ -569,6 +569,12 @@ mod gate {
                 let driver = std::env::var("ROVES_GATE_SDL_VIDEO_DRIVER")
                     .unwrap_or_else(|_| "x11".to_owned());
                 let _ = sdl3::hint::set("SDL_VIDEO_DRIVER", &driver);
+                if windowed {
+                    // CEF creates its child window with the default (TrueColor) visual and the
+                    // parent's colormap; SDL prefers a DirectColor one, which the X server
+                    // refuses to combine (BadMatch).
+                    let _ = sdl3::hint::set("SDL_VIDEO_X11_NODIRECTCOLOR", "1");
+                }
                 let sdl = sdl3::init().map_err(|e| format!("SDL init: {e}"))?;
                 let video = sdl
                     .video()

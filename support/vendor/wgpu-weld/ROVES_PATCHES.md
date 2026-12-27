@@ -237,7 +237,10 @@ whether it is on screen and `host_window_moved` is `NotifyMoveOrResizeStarted`. 
   until the browser is gone.
 - Linux/X11 (`x11rb`): `ConfigureWindow` and `_NET_WM_STATE_HIDDEN` on CEF's window, which passes
   both on to Chromium's, as cefclient does; CEF closes its own window. `ime_commit_text` becomes
-  DevTools `Input.insertText`, because CEF's IME calls are off-screen only.
+  DevTools `Input.insertText`, because CEF's IME calls are off-screen only. CEF creates its window
+  with the default visual and the parent's colormap: a parent of another visual makes the X server
+  refuse it (`BadMatch`) and the browser never gets a window, so the host's window must use the
+  default visual (with SDL3: `SDL_VIDEO_X11_NODIRECTCOLOR=1`).
 - macOS (`objc2-app-kit`): the frame and hidden state of CEF's `NSView`; `DoClose` queues
   `removeFromSuperview`. CEF asks the application class for `isHandlingSendEvent` and
   `setHandlingSendEvent:` (`CefAppProtocol`), which Chromium calls around `<select>` menus and

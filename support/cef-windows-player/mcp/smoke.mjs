@@ -62,6 +62,11 @@ const WINDOWS = process.platform === "win32";
 const HOST = WINDOWS ? "roves-cef-win " : "gate: ";
 const MARKER = "__ROVES_MCP__";
 assert.ok(serverPath, usage);
+// In a workflow the reason becomes an annotation: readable without the job's log.
+if (process.env.GITHUB_ACTIONS) {
+  process.on("uncaughtExceptionMonitor", (error) =>
+    console.log(`::error::smoke: ${String(error.stack ?? error).slice(0, 1500).replaceAll("\n", "%0A")}`));
+}
 const TOOLS = ["click", "evaluate_script", "get_processes", "get_state", "inspect_element", "page_snapshot", "pixi_scene",
   "press_key", "screenshot", "type_text", "watch"];
 const log = (line) => process.stdout.write(`roves-mcp-smoke ${line}\n`);

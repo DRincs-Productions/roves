@@ -937,6 +937,10 @@ jobs:
           done
           sleep 2
           if pgrep -fl "roves-cef-linux-gate"; then echo "::error::player processes still running after exit"; code=1; fi
+          if [ "$code" != 0 ]; then
+            # One annotation, readable without the job's log.
+            echo "::error::player log: $(grep -v dbus "$out/game.log" | tail -n 25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          fi
           test "$code" = 0 || { echo "::error::windowed view smoke failed (exit $code)"; exit 1; }
           echo "::notice::Windowed view (Linux): discovery, authentication, state, isMcpEnabled() marker, evaluation, click, key and text delivered through the unix socket"
       # isMcpEnabled() negative cases on the same fixture with the STANDARD package (no

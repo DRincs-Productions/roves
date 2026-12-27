@@ -253,6 +253,11 @@ overlay hand-off of the Windows player (section "Custom startup screen" there).
 `--roves-view=window` (packaged game, off by default): Chromium presents into its own window over
 the player's instead of off-screen. Windows player README, section "Windowed view"; the shared
 part is `session.rs` and `page_frame.rs`. Here it needs X11 on both sides, as the off-screen path.
+Two X11 rules shape it: the SDL window is created with a TrueColor visual
+(`SDL_VIDEO_X11_NODIRECTCOLOR`), or the X server refuses CEF's child window; and while the startup
+screen is up the child window keeps one pixel column inside the client area, because Chromium
+stops the frames of a window that X reports as fully obscured (`x11_window.cc`,
+`MaybeUpdateOcclusionState`).
 Log lines: `gate: page frame shown count=N path=window`, `gate: browser window shown=true`,
 `gate: first game frame after load-end ... evidence=window` (no frame is read back).
 

@@ -35,7 +35,10 @@ pub(crate) struct View {
 impl View {
     /// Position at creation, for a client area this large.
     pub(crate) fn parked(size: PhysicalSize<u32>) -> (i32, i32) {
-        (size.width as i32, 0)
+        // An X server reports a window without a visible pixel as fully obscured, and Chromium
+        // then stops the page's frames: leave its first column on the client area's last one.
+        let visible = i32::from(cfg!(target_os = "linux"));
+        (size.width as i32 - visible, 0)
     }
 
     /// Moves the browser's window over the client area, or next to it.

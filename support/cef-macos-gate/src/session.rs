@@ -26,6 +26,7 @@
 
 use std::time::{Duration, Instant};
 
+use dpi::PhysicalSize;
 use sdl3::{
     EventSubsystem,
     event::Event,
@@ -33,7 +34,6 @@ use sdl3::{
     mouse::{MouseButton, MouseUtil, MouseWheelDirection},
     video::Window,
 };
-use dpi::PhysicalSize;
 use serde_json::{Value, json};
 use welding::{CefSurfaceProducer, WeldError};
 
@@ -232,9 +232,7 @@ impl Session {
                     .view
                     .as_mut()
                     .is_some_and(|view| view.frames.handle(&message));
-            if !handled
-                && let Some(bridge) = self.mcp.as_mut()
-            {
+            if !handled && let Some(bridge) = self.mcp.as_mut() {
                 bridge.devtools_message(producer, &message);
             }
         }
