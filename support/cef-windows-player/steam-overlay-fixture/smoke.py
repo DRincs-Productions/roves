@@ -50,14 +50,14 @@ def page_green(area, path):
 
 def key(code, flags=0):
     user32.keybd_event(code, user32.MapVirtualKeyW(code, 0), flags, 0)
-    time.sleep(0.1)
+    time.sleep(0.7)
 
 
 def check(package, out, view, arguments):
     log = out / f"{view}.log"
     process = subprocess.Popen(
         [package / "play.exe", "--roves-isolated-profile", "--roves-no-error-dialog", "--roves-timeout-ms=60000",
-         "--roves-auto-close-ms=30000", f"--roves-log={log}", *arguments], cwd=out)
+         "--roves-auto-close-ms=45000", f"--roves-log={log}", *arguments], cwd=out)
     try:
         deadline = time.time() + 60
         while not (log.exists() and "startup released" in log.read_text("utf8", "replace")):
@@ -70,10 +70,14 @@ def check(package, out, view, arguments):
         user32.mouse_event(4, 0, 0, 0, 0)
         time.sleep(1)
         before = page_green(area, out / f"{view}-before.png")
-        for code, flags in ((SHIFT, 0), (TAB, 0), (TAB, KEY_UP), (SHIFT, KEY_UP)):
-            key(code, flags)
-        time.sleep(2)
-        after = page_green(area, out / f"{view}-after.png")
+        # The overlay reads the keys once per frame, and off-screen this runner shows few of them.
+        for _ in range(3):
+            for code, flags in ((SHIFT, 0), (TAB, 0), (TAB, KEY_UP), (SHIFT, KEY_UP)):
+                key(code, flags)
+            time.sleep(2)
+            after = page_green(area, out / f"{view}-after.png")
+            if after < 0.05:
+                break
         exit_code = process.wait(60)
     finally:
         if process.poll() is None:
