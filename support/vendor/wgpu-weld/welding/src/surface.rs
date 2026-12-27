@@ -171,6 +171,9 @@ pub enum CefSurfaceMode {
     /// Available regardless of GPU support; requires a texture upload per frame.
     #[cfg(feature = "cpu-paint-fallback")]
     CpuPaint,
+    /// Chromium presents into its own child window ([`CefSurfaceConfig::parent_window`]);
+    /// there are no frames to acquire.
+    Windowed,
     /// No viable surface path (missing CEF GPU support or unsupported OS).
     Unsupported,
 }
@@ -701,6 +704,17 @@ pub struct CefSurfaceConfig {
     /// (`external_begin_frame_enabled`), so the page follows the display's
     /// refresh. Off by default. Roves change; Windows producer only.
     pub external_begin_frame: bool,
+    /// `Some`: a windowed browser. Chromium presents straight into a child window of this
+    /// host window, with native input, cursor, IME and pop-up widgets, and the producer has
+    /// no frames: `initial_size`, [`CefSurfaceProducer::place_view`] and
+    /// [`CefSurfaceProducer::set_visible`] move the child window. `None`, the default, is
+    /// off-screen rendering. The host window must outlive the browser, and its thread must
+    /// keep dispatching messages. Roves change.
+    pub parent_window: Option<raw_window_handle::RawWindowHandle>,
+    /// Windowed browsers: position of the child window in the parent at creation, in
+    /// physical pixels. Outside the parent's area the page runs and paints unseen, so a host
+    /// can keep its own startup screen up until the page is ready.
+    pub view_position: (i32, i32),
 }
 
 impl Default for CefSurfaceConfig {
@@ -720,6 +734,8 @@ impl Default for CefSurfaceConfig {
             main_frame_navigation_policy: None,
             frame_rate: 60,
             external_begin_frame: false,
+            parent_window: None,
+            view_position: (0, 0),
         }
     }
 }
@@ -853,6 +869,16 @@ pub trait CefSurfaceProducer {
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), WeldError>;
+
+    /// Windowed browsers ([`CefSurfaceConfig::parent_window`]): position of the child window
+    /// in its parent, in physical pixels; [`Self::resize`] keeps it. Roves change.
+    fn place_view(&mut self, _x: i32, _y: i32) -> Result<(), WeldError> {
+        Err(WeldError::PlatformUnsupported("this producer has no browser window"))
+    }
+
+    /// Windowed browsers: the host window moved, so Chromium updates `screenX`/`screenY` and
+    /// closes open pop-up widgets. Nothing to do off-screen. Roves change.
+    fn host_window_moved(&mut self) {}
 
     /// Follow the window's display scale, e.g. after it moves between a 1x and
     /// a 2x screen. Live rather than construction-time, because a window can

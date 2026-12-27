@@ -23,6 +23,8 @@ mod mcp_rules;
 #[cfg(windows)]
 mod page_dialogs;
 #[cfg(windows)]
+mod page_frame;
+#[cfg(windows)]
 mod page_init;
 #[cfg(windows)]
 mod paints;

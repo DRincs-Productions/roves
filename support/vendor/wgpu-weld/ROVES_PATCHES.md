@@ -216,6 +216,37 @@ backend. `CefSurfaceProducer::wait_frame` waits briefly for the frame that was a
 that lands just after the host's poll otherwise shows the previous one again, and is itself
 replaced by the next. Removal: when upstream exposes external begin frames.
 
+### 8. Windowed browsers
+
+Problem: every producer is off-screen, so each page frame is captured, copied and presented again
+by the host. For a host whose window shows only the page that costs about 40 ms of input latency
+and most of the presentation CPU (`docs/ROVES_PERFORMANCE.md`, windowed prototype).
+
+Change: `CefSurfaceConfig::parent_window` creates the browser as a child window of the host's
+(`WindowInfo::set_as_child`, Alloy style) and Chromium presents by itself. Navigation veto,
+dialogs, DevTools, scripts and synthetic input are the same code in both modes;
+`surface_mode()` reports `Windowed` and no frame is ever acquired. The cursor handler leaves the
+pointer to Chromium. `resize` and `place_view` move the child window, `set_visible` tells the page
+whether it is on screen and `host_window_moved` is `NotifyMoveOrResizeStarted`. Off by default
+(`None`, upstream behaviour). `src/native_view.rs` holds what differs per platform:
+
+- Windows (`windows`): `SetWindowPos` on CEF's window; visibility hides Chromium's widget window
+  inside it, so the page gets `visibilitychange` and no resize (`WasHidden` only works off-screen,
+  and a zero size reached the page as a 14x14 resize while its frames went on). `DoClose` posts
+  `WM_CLOSE` to the child: CEF only closes the top-level window, which this kind of host keeps
+  until the browser is gone.
+- Linux/X11 (`x11rb`): `ConfigureWindow` and `_NET_WM_STATE_HIDDEN` on CEF's window, which passes
+  both on to Chromium's, as cefclient does; CEF closes its own window. `ime_commit_text` becomes
+  DevTools `Input.insertText`, because CEF's IME calls are off-screen only.
+- macOS (`objc2-app-kit`): the frame and hidden state of CEF's `NSView`; `DoClose` queues
+  `removeFromSuperview`. CEF asks the application class for `isHandlingSendEvent` and
+  `setHandlingSendEvent:` (`CefAppProtocol`), which Chromium calls around `<select>` menus and
+  drags: they are added to `NSApplication`, since the class in use is the window library's.
+
+Libraries: `x11rb` 0.14 (MIT/Apache-2.0) and `objc2-app-kit` 0.3 (Zlib/Apache-2.0/MIT, the family
+already used here) instead of hand-written bindings; SDL3 has no call for a foreign child window.
+Removal: when upstream offers windowed browsers; otherwise propose it there.
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:

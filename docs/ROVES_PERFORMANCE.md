@@ -75,6 +75,26 @@ ritardo va da `SendInput` al present che mostra il cambiamento. Valori: minimo-m
 - Da verificare prima di adottarla: overlay di Steam, splash, cattura e input MCP, icone e
   finestre di dialogo. L'adozione è una decisione dell'utente.
 
+## Finestra diretta: nel player (27 dicembre 2026)
+
+`--roves-view=window` del player (build locale, stesso CEF `roves-package-chrome-windows-45`)
+contro il player v0.10.2 e Chrome 159. Stesse condizioni e stessa lettura dallo schermo del
+prototipo; due giri alternati, un valore per giro.
+
+| | Player v0.10.2 | Player, finestra diretta | Chrome 159 |
+|---|---|---|---|
+| Ritardo tasto, mediana, leggera | 96 / 87 ms | 66 / 48 ms | 65 / 45 ms |
+| Ritardo tasto, mediana, GPU | 82 / 92 ms | 63 / 50 ms | 26 / 45 ms |
+| CPU totale, leggera | 104 / 135% | 65 / 69% | 54 / 57% |
+| CPU totale, GPU | 58 / 121% | 48 / 46% | 39 / 44% |
+| Persi su ~600, leggera | 15 / 25 | 3 / 0 | 0 / 0 |
+| Persi su ~600, GPU | 4 / 27 | 0 / 15 | 4 / 0 |
+
+- Totale dei frame persi nelle quattro prove: 71, 18 e 4.
+- Con la finestra nascosta o mostrata di nuovo la pagina riceve `visibilitychange` in
+  37-140 ms, come nel percorso attuale (29-83 ms).
+- Limiti: due giri, una sola GPU, 60 Hz; overlay di Steam non ancora provato.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,

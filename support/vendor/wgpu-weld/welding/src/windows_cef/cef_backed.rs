@@ -298,7 +298,18 @@ cef::wrap_life_span_handler! {
             let browser_id = browser.identifier();
             *self.state.browser.lock().unwrap() = Some(browser.clone());
             self.state.browser_id.store(browser_id, Ordering::Release);
-            if let Some(host) = browser.host() {
+            if self.state.view.is_some() {
+                if let Some(host) = browser.host()
+                    && let Err(error) = self.state.place(&host).and_then(|()| {
+                        match self.state.visible.load(Ordering::Acquire) {
+                            true => Ok(()),
+                            false => crate::native_view::show(&host, false),
+                        }
+                    })
+                {
+                    log::error!("weld: {error}");
+                }
+            } else if let Some(host) = browser.host() {
                 host.was_hidden(if self.state.visible.load(Ordering::Acquire) {
                     0
                 } else {
@@ -310,6 +321,15 @@ cef::wrap_life_span_handler! {
             {
                 host.close_browser(1);
             }
+        }
+
+        fn do_close(&self, browser: Option<&mut cef::Browser>) -> ::std::os::raw::c_int {
+            if self.state.view.is_some()
+                && let Some(browser) = browser
+            {
+                crate::native_view::close(browser);
+            }
+            0 // CEF's default handling
         }
 
         fn on_before_close(&self, _browser: Option<&mut cef::Browser>) {
@@ -692,6 +712,9 @@ cef::wrap_display_handler! {
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> ::std::os::raw::c_int {
             log::debug!("on_cursor_change({type_:?})");
+            if self.inner.windowed {
+                return 0; // Chromium sets the pointer of its own window
+            }
             self.inner.cursor.set(crate::cursor::from_cef(type_));
             1 // handled: under OSR the host owns the pointer
         }

@@ -234,6 +234,15 @@ A game packaged with `--splash` replaces the content with its native mode (`Look
 background colour, optional PNG and bar) and hands off to the page's overlay with the Windows
 rules (`CustomSplash`, Windows README section "Custom startup screen").
 
+## Windowed view
+
+`--roves-view=window` (packaged game, off by default): Chromium presents into its own window over
+the player's instead of off-screen. Windows player README, section "Windowed view"; the shared
+part is `session.rs` and `page_frame.rs`. Here it only differs in input: real keys and mouse moves
+that SDL also sees are not forwarded a second time.
+Log lines: `gate: page frame shown count=N path=window`, `gate: browser window shown=true`,
+`gate: first game frame after load-end ... evidence=window` (no frame is read back).
+
 ## Application icon
 
 Two icons, as on Windows (exe resource plus window icon):

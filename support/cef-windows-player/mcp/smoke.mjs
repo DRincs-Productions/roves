@@ -36,6 +36,8 @@
 //          is required to succeed only if the game accepts input yet, otherwise to be refused
 //          as not ready; clean exit and session removal.
 //
+// ROVES_SMOKE_VIEW=window launches the player with --roves-view=window (README "Windowed view").
+//
 // Exit codes: 0, or on macOS/Linux 2 when the runner produced no frame (the player logs
 // NO_ACCELERATED_FRAME / NO_FRAME; the bridge checks still ran). On Windows, package mode
 // expects 2 when the startup screen was never released (WARP), as play.exe reports it.
@@ -260,6 +262,7 @@ function launch(exe, { out, gameLog, game, mcp = false, autoCloseMs, timeoutMs, 
     fd = openSync(gameLog, "w");
     stdio = ["ignore", fd, fd];
   }
+  if (process.env.ROVES_SMOKE_VIEW) args.push(`--roves-view=${process.env.ROVES_SMOKE_VIEW}`);
   const child = spawn(exe, args, { cwd: out, stdio, windowsHide: false, env });
   if (fd !== undefined) closeSync(fd);
   child.on("error", (error) => log(`launch error ${error.message}`));

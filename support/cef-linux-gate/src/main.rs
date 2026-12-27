@@ -76,6 +76,10 @@ mod mcp_rules;
 #[cfg(target_os = "linux")]
 #[path = "../../cef-windows-player/src/page_dialogs.rs"]
 mod page_dialogs;
+/// The browser's own window (`--roves-view=window`).
+#[cfg(target_os = "linux")]
+#[path = "../../cef-windows-player/src/page_frame.rs"]
+mod page_frame;
 /// The Windows player's page-marker registration over welding's DevTools channel.
 #[cfg(target_os = "linux")]
 #[path = "../../cef-windows-player/src/page_init.rs"]
@@ -339,11 +343,14 @@ mod gate {
         // ignores them.
         let mut isolated = false;
         let mut mcp_switch = false;
+        let mut windowed = false;
         for arg in std::env::args().skip(1) {
             if arg == crate::profile::ISOLATED_PROFILE_SWITCH {
                 isolated = true;
             } else if arg == "--roves-mcp" {
                 mcp_switch = true;
+            } else if let Some(value) = arg.strip_prefix(crate::page_frame::VIEW_SWITCH) {
+                windowed = crate::page_frame::windowed(value)?;
             } else if arg.starts_with(crate::server::mods::DEV_SWITCH) {
                 // `roves mod dev`: read by `server::mods::dev_mod_dirs`.
             } else if arg.starts_with("--roves-") {
@@ -356,6 +363,9 @@ mod gate {
                  executable)",
                 crate::profile::ISOLATED_PROFILE_SWITCH
             ));
+        }
+        if windowed && game.is_none() {
+            return Err("--roves-view=window needs the packaged game".into());
         }
         if mcp_switch && game.is_none() {
             return Err(format!(
@@ -588,7 +598,10 @@ mod gate {
                     let line = crate::window_icon::apply(&mut window, exe.parent());
                     println!("gate: {line}");
                     // Committed text (SDL_EVENT_TEXT_INPUT) for the page, as on Windows.
-                    video.text_input().start(&window);
+                    // Chromium's own window has its own text input.
+                    if !windowed {
+                        video.text_input().start(&window);
+                    }
                 }
                 println!(
                     "gate: sdl window pixels={:?} scale={}",
@@ -625,6 +638,7 @@ mod gate {
                                 steam.as_deref(),
                                 mcp,
                                 custom_splash.as_mut(),
+                                windowed,
                             )
                         },
                         None => drive_fixture(&runtime, &window, &mut events, &gpu, timeout),

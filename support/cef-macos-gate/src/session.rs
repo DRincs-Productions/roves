@@ -9,6 +9,8 @@
 //! - page input (README "Input"): SDL3 mouse, wheel, keyboard and committed text, focus,
 //!   visibility and cursor shape through `input.rs`, with this platform's key codes
 //!   (`keys.rs`);
+//! - the windowed view (Windows player README "Windowed view", `page_frame.rs`): Chromium's own
+//!   window over the player's; the loops get page frames as numbers instead of textures;
 //! - the optional local MCP bridge (Windows player README "Local MCP bridge",
 //!   `support/cef-windows-player/mcp/README.md`): the Windows player's `mcp.rs`, started
 //!   here before the browser when `--roves-mcp` or the package marker asked for it. Its
@@ -31,8 +33,9 @@ use sdl3::{
     mouse::{MouseButton, MouseUtil, MouseWheelDirection},
     video::Window,
 };
+use dpi::PhysicalSize;
 use serde_json::{Value, json};
-use welding::CefSurfaceProducer;
+use welding::{CefSurfaceProducer, WeldError};
 
 use crate::game_rules::{
     ClickAction, ClickInput, ClickTest, KeyAction, KeyInput, KeyTest, TEST_CLICK_MOUSE_ID,
@@ -42,6 +45,7 @@ use crate::game_rules::{
 };
 use crate::input::Input;
 use crate::mcp::{Bridge, Call, Source};
+use crate::page_frame::View;
 use crate::page_init::PageInit;
 
 /// Test-only environment variable of the synthetic input hook (milliseconds after load-end).
@@ -65,6 +69,8 @@ pub(crate) struct Session {
     game_started: bool,
     loaded_at: Option<Instant>,
     pub(crate) input: Input,
+    /// `--roves-view=window`: the browser's own window; no frame reaches the player.
+    pub(crate) view: Option<View>,
     test: Option<InputTest>,
     /// The local MCP bridge, when asked for and started.
     mcp: Option<Bridge>,
@@ -83,10 +89,12 @@ impl Session {
     /// `origin`: the game's loopback origin (`http://127.0.0.1:<port>`); `mcp`: whether the
     /// local MCP bridge was asked for (it is started here, before the browser exists).
     /// `splash`: the game's custom startup screen module (loaded by the page script).
+    /// `windowed`: Chromium presents into its own window.
     pub(crate) fn new(
         origin: &str,
         mcp: Option<Source>,
         splash: Option<&str>,
+        windowed: bool,
     ) -> Result<Session, String> {
         let test = match std::env::var(TEST_INPUT_ENV) {
             Ok(value) => {
@@ -134,6 +142,7 @@ impl Session {
             game_started: false,
             loaded_at: None,
             input: Input::new(),
+            view: windowed.then(View::default),
             test,
             mcp,
             failed: false,
@@ -152,23 +161,78 @@ impl Session {
 
     /// Whether the producer needs welding's DevTools channel (`devtools_protocol`).
     pub(crate) fn devtools(&self) -> bool {
-        self.page_init.is_some()
+        self.page_init.is_some() || self.view.is_some()
+    }
+
+    /// Asks for a page frame even when the page is already static: the browser's window reports
+    /// one, off-screen a resize to the current size repaints.
+    pub(crate) fn request_page_frame<P: CefSurfaceProducer>(
+        &mut self,
+        producer: &mut P,
+        size: PhysicalSize<u32>,
+    ) -> Result<(), WeldError> {
+        match self.view.as_mut() {
+            Some(view) => {
+                view.frames.request();
+                Ok(())
+            },
+            None => producer.resize(size),
+        }
+    }
+
+    /// The player's window has a new size in pixels.
+    pub(crate) fn resized<P: CefSurfaceProducer>(
+        &mut self,
+        producer: &mut P,
+        size: PhysicalSize<u32>,
+    ) -> Result<(), WeldError> {
+        producer.resize(size)?;
+        match self.view.as_mut() {
+            Some(view) => view.resized(producer, size),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the browser's window covers the player's: nothing to present.
+    pub(crate) fn view_shown(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| view.shown)
+    }
+
+    /// Shows the browser's window when the native startup screen is gone, and hides it when
+    /// the screen comes back.
+    pub(crate) fn show_view<P: CefSurfaceProducer>(
+        &mut self,
+        producer: &mut P,
+        show: bool,
+        size: PhysicalSize<u32>,
+    ) {
+        let Some(view) = self.view.as_mut().filter(|view| view.shown != show) else {
+            return;
+        };
+        match view.show(producer, show, size) {
+            Ok(()) => println!("gate: browser window shown={show}"),
+            Err(error) => {
+                println!("gate: FAIL browser window: {error}");
+                self.failed = true;
+            },
+        }
     }
 
     /// One loop turn of the marker registration; loads the game URL once it settled.
     pub(crate) fn devtools_step<P: CefSurfaceProducer>(&mut self, producer: &mut P) {
-        let Some(init) = self.page_init.as_mut() else {
-            if !self.navigated {
-                // No markers: the game URL was the initial URL.
-                self.navigated = true;
-            }
-            return;
-        };
         while let Some(message) = producer.poll_devtools_message() {
             let Ok(message) = serde_json::from_str::<Value>(&message) else {
                 continue;
             };
-            if !init.handle(&message)
+            let handled = self
+                .page_init
+                .as_mut()
+                .is_some_and(|init| init.handle(&message))
+                || self
+                    .view
+                    .as_mut()
+                    .is_some_and(|view| view.frames.handle(&message));
+            if !handled
                 && let Some(bridge) = self.mcp.as_mut()
             {
                 bridge.devtools_message(producer, &message);
@@ -180,6 +244,11 @@ impl Session {
         if self.navigated {
             return;
         }
+        let Some(init) = self.page_init.as_mut() else {
+            // No markers: the game URL was the initial URL.
+            self.navigated = true;
+            return;
+        };
         let Some(outcome) = init.step(producer) else {
             return;
         };
@@ -260,6 +329,17 @@ impl Session {
         };
         let wheel = testing
             && matches!(event, Event::MouseWheel { which, .. } if *which == TEST_WHEEL_MOUSE_ID);
+        // The browser's own window gets the user's input from the system. SDL may see it too (on
+        // macOS it takes keys and mouse moves of the whole window), so only the test hook's
+        // events are forwarded.
+        if self.view.is_some()
+            && crate::input::is_user_input(event)
+            && click.is_none()
+            && key.is_none()
+            && !wheel
+        {
+            return;
+        }
         if key.is_some() {
             self.input.last_key = None;
         }
@@ -365,10 +445,12 @@ impl Session {
         events: &EventSubsystem,
         window: &Window,
     ) {
-        if let Some(line) = self
-            .input
-            .per_frame(producer, mouse, self.loaded_at.is_some())
-        {
+        // The browser's window takes the keyboard only once it is on screen.
+        let focus = match &self.view {
+            Some(view) => view.shown,
+            None => self.loaded_at.is_some(),
+        };
+        if let Some(line) = self.input.per_frame(producer, mouse, focus) {
             println!("gate: {line}");
         }
         let (Some(test), Some(loaded)) = (self.test.as_mut(), self.loaded_at) else {

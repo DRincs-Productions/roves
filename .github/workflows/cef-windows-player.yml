@@ -2167,6 +2167,34 @@ jobs:
           if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $code = 1 }
           if ($code -ne 0) { Write-Output "::error::MCP fixture smoke failed (exit $code)"; exit 1 }
           Write-Output '::notice::MCP fixture smoke: discovery, authentication, state, isMcpEnabled() marker in the entry script (top-level only), evaluation, click, key and text delivered (WARP, synthetic input through the SDL -> welding path, no GPU frame claim)'
+      # README "Windowed view": the same fixture checks with Chromium presenting into its own
+      # window over the player's (--roves-view=window).
+      - name: windowed view, MCP smoke on the fixture (WARP)
+        if: (success() || failure()) && steps.mcp_package.outcome == 'success'
+        shell: pwsh
+        run: |
+          $pkg = '${{ steps.mcp_package.outputs.dir }}'
+          $out = Join-Path $env:RUNNER_TEMP 'cef-mcp-window-run'
+          if (Test-Path -LiteralPath $out) { Write-Output "::error::$out already exists"; exit 1 }
+          foreach ($name in @('roves_cef_windows_player', 'play')) {
+            Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
+          }
+          Start-Sleep -Seconds 2
+          $env:ROVES_SMOKE_VIEW = 'window'
+          node support/cef-windows-player/mcp/smoke.mjs fixture (Join-Path $pkg 'mcp\server.mjs') `
+            (Join-Path $pkg 'play.exe') support/cef-windows-player/mcp/fixture $out
+          $code = $LASTEXITCODE
+          $log = Join-Path $out 'game.log'
+          if (Test-Path $log) {
+            Select-String -Path $log -Pattern 'mcp |load-end|exit code=' | ForEach-Object { Write-Output "::notice::$($_.Line)" }
+          }
+          foreach ($need in @('page frame shown count=1 path=window', 'browser window shown=true')) {
+            if (-not (Select-String -Path $log -SimpleMatch $need -Quiet)) { Write-Output "::error::windowed view: missing $need"; $code = 1 }
+          }
+          Start-Sleep -Seconds 3
+          if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $code = 1 }
+          if ($code -ne 0) { Write-Output "::error::windowed view smoke failed (exit $code)"; exit 1 }
+          Write-Output '::notice::Windowed view: discovery, authentication, state, isMcpEnabled() marker in the entry script (top-level only), evaluation, click, key and text delivered (WARP, synthetic input through the SDL -> welding path, no GPU frame claim)'
       # isMcpEnabled() negative cases on the same fixture with the PLAIN package's play.exe (no
       # mcp\enabled): bridge off (no --roves-mcp), and --roves-mcp while the bridge cannot
       # start (LOCALAPPDATA points at a file). Required (smoke.mjs disabled): the game loads
@@ -2241,6 +2269,8 @@ jobs:
           path: |
             ${{ runner.temp }}/cef-mcp-fixture-run/game.log
             ${{ runner.temp }}/cef-mcp-fixture-run/cef-debug.log
+            ${{ runner.temp }}/cef-mcp-window-run/game.log
+            ${{ runner.temp }}/cef-mcp-window-run/cef-debug.log
             ${{ runner.temp }}/cef-mcp-package-run/game.log
             ${{ runner.temp }}/cef-mcp-disabled-run/*/game.log
           retention-days: 14

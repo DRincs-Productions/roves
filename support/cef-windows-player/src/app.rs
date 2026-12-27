@@ -27,6 +27,7 @@ use crate::game_rules::{
     splash_layout, suspension_change, wheel_marker,
 };
 use crate::mcp::Call;
+use crate::page_frame::View;
 use crate::splash::{
     BAR_INDICATOR, BAR_SIZE, BAR_TRACK, Branding, LOGO_PX, SPLASH_BACKGROUND, SPLASH_GAP,
     WORDMARK_SIZE, Wordmark,
@@ -43,10 +44,11 @@ use sdl3::{
     video::{Window, WindowFlags},
 };
 use serde_json::{Value, json};
+use welding::raw_window_handle::HasWindowHandle as _;
 use welding::{
     CefRuntime, CefRuntimeConfig, CefSandboxMode, CefSurfaceConfig, CefSurfaceEvent,
     CefSurfaceProducer as _, CefWindowsSandboxContext, HostWgpuContext, ImportedTexture,
-    InteropBackend, MainFrameNavigationPolicy, NavigationEvent,
+    InteropBackend, MainFrameNavigationPolicy, NavigationEvent, WeldError,
     windows_cef::{WindowsCefConfig, WindowsCefProducer},
 };
 
@@ -460,8 +462,9 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
             while !probe.is_closed() {
                 // Minimized/hidden: no wgpu frame work, so nothing blocks on the swap chain.
                 // Block on SDL instead; any OS event (restore, close) wakes the loop at once.
+                // A shown browser window presents by itself: the loop only serves events too.
                 if probe.phase != Phase::Closing
-                    && probe.suspended()
+                    && (probe.suspended() || probe.view_shown())
                     && let Some(event) = events.wait_event_timeout(SUSPENDED_TICK)
                 {
                     probe.window_event(event);
@@ -670,6 +673,10 @@ struct Options {
     /// `--roves-frame-clock=display|timer` (default `display`): the page's frames start on the
     /// display's refresh, or on CEF's own timer (for comparisons).
     display_clock: bool,
+    /// `--roves-view=window|offscreen` (default `offscreen`, game mode only): Chromium presents
+    /// into its own child window, or the player composes its off-screen frames (README
+    /// "Windowed view").
+    windowed: bool,
     /// `--roves-warmup-ms` (default 10000).
     warmup: Duration,
     /// `--roves-sample-ms` (default 30000).
@@ -904,6 +911,7 @@ impl Options {
             sustained: false,
             frame_latency: 2,
             display_clock: true,
+            windowed: false,
             warmup: Duration::from_secs(10),
             sample: Duration::from_secs(30),
             game: None,
@@ -952,6 +960,7 @@ impl Options {
                         _ => return Err("--roves-frame-clock must be display or timer".into()),
                     }
                 },
+                "view" => options.windowed = crate::page_frame::windowed(value)?,
                 "frame-latency" => {
                     options.frame_latency = value
                         .parse()
@@ -1104,6 +1113,9 @@ impl Options {
                 );
             },
             None => {},
+        }
+        if options.windowed && options.game.is_none() {
+            return Err("--roves-view=window needs a game (its frames cannot be read back)".into());
         }
         // Local MCP bridge: game mode only, off unless asked for (package marker
         // `mcp\enabled` next to the executable).
@@ -1328,6 +1340,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// the CEF runtime (`cef::shutdown` on drop).
 struct State {
     producer: WindowsCefProducer,
+    /// `--roves-view=window`: the browser's own window; no frame reaches the player.
+    view: Option<View>,
     frame: Option<ImportedTexture>,
     composed_target: Option<wgpu::Texture>,
     blit: Blit,
@@ -1628,7 +1642,8 @@ impl Probe {
         } else {
             None
         };
-        if game {
+        // Chromium's own window has its own text input.
+        if game && !self.options.windowed {
             video.text_input().start(&window);
         }
         let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -1784,16 +1799,27 @@ impl Probe {
         };
         // Software output stays on CEF's timer: an external begin frame makes Chromium's display
         // run every time, and there the CPU pays for it.
-        self.options.display_clock &= paint == PaintPath::Accelerated;
+        self.options.display_clock &= paint == PaintPath::Accelerated && !self.options.windowed;
         self.log.line(format_args!(
             "page frame clock={}",
-            if self.options.display_clock {
+            if self.options.windowed {
+                "chromium"
+            } else if self.options.display_clock {
                 "display"
             } else {
                 "timer"
             }
         ));
         let half_refresh = half_refresh(&window);
+        let parent_window = match self.options.windowed {
+            true => Some(
+                window
+                    .window_handle()
+                    .map_err(|e| format!("window handle: {e}"))?
+                    .as_raw(),
+            ),
+            false => None,
+        };
         let producer = WindowsCefProducer::new(
             &runtime,
             WindowsCefConfig {
@@ -1803,6 +1829,8 @@ impl Probe {
                     scale_factor: window.display_scale(),
                     frame_rate: display_fps(&window),
                     external_begin_frame: self.options.display_clock,
+                    parent_window,
+                    view_position: View::parked(size),
                     // Fixture: transparent, uncovered page pixels arrive with premultiplied
                     // alpha 0. Game: opaque white where the page paints nothing, as in Chrome.
                     background_color: game.then_some([255, 255, 255]),
@@ -1837,6 +1865,7 @@ impl Probe {
         ));
         Ok(State {
             producer,
+            view: self.options.windowed.then(View::default),
             frame: None,
             composed_target,
             blit,
@@ -1897,7 +1926,10 @@ impl Probe {
         // The swap-chain wait comes first: the page frame taken after it is the newest one,
         // not one that already aged for up to a refresh interval.
         let surface_start = now_if(&timings);
-        let output = surface_frame(&s.surface, &s.surface_config, &s.host);
+        let output = match &s.view {
+            Some(view) if view.shown => None,
+            _ => surface_frame(&s.surface, &s.surface_config, &s.host),
+        };
         // Failed or outdated acquisitions are sampled too: they cost the frame.
         lap(&mut timings, Stage::Acquire, surface_start);
         mark(&mut marks, Step::SurfaceAcquire);
@@ -1912,7 +1944,14 @@ impl Probe {
             }
         }
         let acquire_start = now_if(&timings);
-        let acquired = s.producer.acquire_frame(&s.host);
+        let page_frame = s
+            .view
+            .as_mut()
+            .and_then(|view| view.frames.step(&mut s.producer));
+        let acquired = match s.view {
+            Some(_) => Ok(None),
+            None => s.producer.acquire_frame(&s.host),
+        };
         mark(&mut marks, Step::AcquireFrame);
         let poll = match &acquired {
             Ok(Some(frame)) => Poll::Imported(frame.generation),
@@ -1929,7 +1968,16 @@ impl Probe {
                 Err(_) => {},
             }
         }
-        let fresh = matches!(acquired, Ok(Some(_)));
+        let fresh = page_frame.is_some() || matches!(acquired, Ok(Some(_)));
+        if let Some(frame) = page_frame {
+            s.imported += 1;
+            self.last_generation = Some(frame);
+            if s.imported == 1 {
+                startup_line(&self.log, &mut self.startup, Milestone::FirstImport);
+            }
+            self.log
+                .line(format_args!("page frame shown count={frame} path=window"));
+        }
         s.page_animating = fresh;
         match acquired {
             Ok(Some(frame)) => {
@@ -2036,6 +2084,16 @@ impl Probe {
             },
             _ => None,
         };
+        let show = screen.is_none();
+        if s.view.as_ref().is_some_and(|view| view.shown != show) {
+            match s.show_view(show) {
+                Ok(()) => self.log.line(format_args!("browser window shown={show}")),
+                Err(error) => {
+                    self.failures += 1;
+                    self.log.line(format_args!("FAIL browser window: {error}"));
+                },
+            }
+        }
         let composed = match (screen, s.splash.as_ref()) {
             (Some(screen), Some(splash)) => {
                 let size = (s.surface_config.width, s.surface_config.height);
@@ -2050,8 +2108,8 @@ impl Probe {
         };
         mark(&mut marks, Step::Compose);
         let sampling = self.phase == Phase::Sampling;
-        let presented = output.is_some();
-        if let Some(output) = output {
+        let presented = output.is_some() && (s.view.is_none() || !show);
+        if let Some(output) = output.filter(|_| s.view.is_none() || !show) {
             present(
                 s,
                 output,
@@ -2664,6 +2722,14 @@ impl Probe {
             .is_some_and(|s| s.suspended_since.is_some())
     }
 
+    /// The browser's own window is on screen: nothing to compose or present.
+    fn view_shown(&self) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|s| s.view.as_ref())
+            .is_some_and(|view| view.shown)
+    }
+
     /// Handles drained CEF events. Returns false when the run was closed because the game's
     /// main frame left the loopback origin.
     fn handle_web_events(
@@ -2722,11 +2788,7 @@ impl Probe {
                             // (`was_resized` + `Invalidate(PET_VIEW)`), so a page that is
                             // already static still paints once.
                             if self.gate.as_mut().is_some_and(StartupGate::load_end) {
-                                let size = PhysicalSize::new(
-                                    s.surface_config.width,
-                                    s.surface_config.height,
-                                );
-                                let requested = s.producer.resize(size);
+                                let requested = s.request_page_frame();
                                 self.log.line(format_args!(
                                     "startup fresh-frame requested ok={}",
                                     requested.is_ok()
@@ -2924,7 +2986,12 @@ impl Probe {
             return false;
         };
         if let Some(input) = s.input.as_mut()
-            && let Some(line) = input.per_frame(&mut s.producer, mouse, s.imported > 0)
+            && let Some(line) = input.per_frame(
+                &mut s.producer,
+                mouse,
+                // The browser's window takes the keyboard only once it is on screen.
+                s.view.as_ref().map_or(s.imported > 0, |view| view.shown),
+            )
         {
             self.log.line(format_args!("{line}"));
         }
@@ -2945,7 +3012,11 @@ impl Probe {
         if let Some(t) = self.timings.as_mut() {
             t.break_intervals();
         }
-        if let Err(error) = s.producer.resize(size) {
+        let resized = s.producer.resize(size).and_then(|()| match &mut s.view {
+            Some(view) => view.resized(&mut s.producer, size),
+            None => Ok(()),
+        });
+        if let Err(error) = resized {
             self.log.line(format_args!("FAIL producer resize: {error}"));
             self.failures += 1;
         }
@@ -3458,8 +3529,7 @@ impl Probe {
                 .line(format_args!("splash native hidden reason={reason}"));
         }
         if release && let Some(s) = self.state.as_mut() {
-            let size = PhysicalSize::new(s.surface_config.width, s.surface_config.height);
-            let requested = s.producer.resize(size);
+            let requested = s.request_page_frame();
             self.log.line(format_args!(
                 "splash fresh-frame requested ok={}",
                 requested.is_ok()
@@ -3565,7 +3635,11 @@ impl Probe {
             let Ok(message) = serde_json::from_str::<Value>(&message) else {
                 continue;
             };
-            if init.handle(&message) {
+            if init.handle(&message)
+                || s.view
+                    .as_mut()
+                    .is_some_and(|view| view.frames.handle(&message))
+            {
                 continue;
             }
             if let Some(bridge) = self.mcp.as_mut() {
@@ -4097,6 +4171,30 @@ fn half_refresh(window: &Window) -> Duration {
 }
 
 impl State {
+    /// Asks for a page frame even when the page is already static: the browser's window reports
+    /// one, off-screen a resize to the current size repaints.
+    fn request_page_frame(&mut self) -> Result<(), WeldError> {
+        match self.view.as_mut() {
+            Some(view) => {
+                view.frames.request();
+                Ok(())
+            },
+            None => self.producer.resize(PhysicalSize::new(
+                self.surface_config.width,
+                self.surface_config.height,
+            )),
+        }
+    }
+
+    /// Moves the browser's window over the player's client area, or next to it.
+    fn show_view(&mut self, show: bool) -> Result<(), WeldError> {
+        let size = PhysicalSize::new(self.surface_config.width, self.surface_config.height);
+        match self.view.as_mut() {
+            Some(view) => view.show(&mut self.producer, show, size),
+            None => Ok(()),
+        }
+    }
+
     /// Asks the page for a frame, at most once per half refresh interval: the swap chain does
     /// not always block (first frames, failed acquisitions).
     fn begin_page_frame(&mut self) {

@@ -653,6 +653,9 @@ cef::wrap_display_handler! {
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> ::std::os::raw::c_int {
+            if self.inner.windowed {
+                return 0; // Chromium sets the pointer of its own window
+            }
             self.inner.cursor.set(crate::cursor::from_cef(type_));
             1 // handled: under OSR the host owns the pointer
         }

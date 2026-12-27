@@ -32,6 +32,7 @@ use std::{
 };
 
 use sdl3::event::{Event, WindowEvent};
+use welding::raw_window_handle::HasWindowHandle as _;
 use welding::{
     CefRuntime, CefSurfaceConfig, CefSurfaceEvent, CefSurfaceProducer, ImportedTexture,
     MainFrameNavigationPolicy, NavigationEvent,
@@ -42,6 +43,7 @@ use crate::{
     external_link::{ExternalLinks, main_frame_policy},
     game_rules::{load_status_ok, on_origin},
     gate::{Gpu, distinct_colours, env_u64, frame_pixels, renderer_sandboxed, write_bmp},
+    page_frame::View,
     session::{Frames, Session},
 };
 
@@ -75,6 +77,7 @@ pub(crate) fn drive(
     steam: Option<&crate::host_api::SteamHandle>,
     mcp: Option<crate::mcp::Source>,
     mut splash: Option<&mut crate::startup_screen::CustomSplash>,
+    windowed: bool,
 ) -> Result<(i32, MacosCefProducer), String> {
     let auto_close = env_u64("ROVES_GATE_AUTO_CLOSE_MS").map(Duration::from_millis);
     let dump = std::env::var_os("ROVES_GATE_FRAME_DUMP").map(PathBuf::from);
@@ -83,7 +86,17 @@ pub(crate) fn drive(
         origin,
         mcp,
         splash.as_deref().map(|c| c.config.module.as_str()),
+        windowed,
     )?;
+    let parent_window = match windowed {
+        true => Some(
+            window
+                .window_handle()
+                .map_err(|e| format!("window handle: {e}"))?
+                .as_raw(),
+        ),
+        false => None,
+    };
     let file_dialogs = crate::page_dialogs::FileDialogs::default();
     let url = session.initial_url();
     let mut scale = window.display_scale();
@@ -103,6 +116,8 @@ pub(crate) fn drive(
             // The page's JavaScript dialogs and file choosers, shown through SDL3
             // (`page_dialogs.rs`); windowless CEF would cancel them.
             handle_dialogs: true,
+            parent_window,
+            view_position: View::parked(size),
             ..Default::default()
         },
     };
@@ -152,6 +167,8 @@ pub(crate) fn drive(
 
     let started = Instant::now();
     let mut frame: Option<ImportedTexture> = None;
+    // Windowed view: the newest page frame that Chromium reported.
+    let mut page_frame: Option<u64> = None;
     let mut imported = 0u32;
     let mut loaded_at: Option<Instant> = None;
     let mut first_game_frame: Option<Instant> = None;
@@ -180,7 +197,7 @@ pub(crate) fn drive(
                 } => {
                     let (width, height) = window.size_in_pixels();
                     gpu.resize(width, height);
-                    let resized = producer.resize(gpu.size());
+                    let resized = session.resized(&mut producer, gpu.size());
                     let now = window.display_scale();
                     let rescaled = if now == scale {
                         Ok(())
@@ -252,7 +269,7 @@ pub(crate) fn drive(
                         );
                         // Re-send the size so an already static page paints once more
                         // (welding's macOS `resize` is `WasResized`).
-                        let requested = producer.resize(gpu.size());
+                        let requested = session.request_page_frame(&mut producer, gpu.size());
                         println!("gate: fresh frame requested ok={}", requested.is_ok());
                     }
                 },
@@ -359,7 +376,34 @@ pub(crate) fn drive(
             }
         }
         let mut fresh_import = false;
-        match producer.acquire_frame(&gpu.host) {
+        // The browser's own window presents by itself and only tells that it did.
+        if let Some(count) = session
+            .view
+            .as_mut()
+            .and_then(|view| view.frames.step(&mut producer))
+        {
+            fresh_import = true;
+            imported += 1;
+            page_frame = Some(count);
+            println!("gate: page frame shown count={count} path=window");
+            if let Some(loaded) = loaded_at
+                && first_game_frame.is_none()
+            {
+                first_game_frame = Some(Instant::now());
+                if splash.is_none() {
+                    gpu.hide_startup_screen();
+                }
+                println!(
+                    "gate: first game frame after load-end ms={} evidence=window",
+                    loaded.elapsed().as_millis()
+                );
+            }
+        }
+        let acquired = match windowed {
+            true => Ok(None),
+            false => producer.acquire_frame(&gpu.host),
+        };
+        match acquired {
             Ok(Some(new)) => {
                 fresh_import = true;
                 imported += 1;
@@ -440,12 +484,12 @@ pub(crate) fn drive(
         let native_shown = match splash.as_deref_mut() {
             Some(custom) => {
                 let before = custom.native.shown();
-                let newest = frame.as_ref().map(|f| f.generation);
+                let newest = page_frame.or(frame.as_ref().map(|f| f.generation));
                 if let Some(generation) = newest.filter(|_| fresh_import) {
                     custom.native.imported(generation);
                 }
                 if custom.step(newest, first_game_frame) {
-                    let requested = producer.resize(gpu.size());
+                    let requested = session.request_page_frame(&mut producer, gpu.size());
                     println!(
                         "gate: splash fresh-frame requested ok={}",
                         requested.is_ok()
@@ -467,7 +511,8 @@ pub(crate) fn drive(
         };
         // Frames before the game's first one (the page-marker bootstrap document) stay
         // behind the startup screen.
-        if !gpu.present(frame.as_ref().filter(|_| !native_shown)) {
+        session.show_view(&mut producer, !native_shown, gpu.size());
+        if session.view_shown() || !gpu.present(frame.as_ref().filter(|_| !native_shown)) {
             std::thread::sleep(Duration::from_millis(4));
         }
         failed |= gpu.failed.load(Ordering::Relaxed) || session.failed;
@@ -553,7 +598,7 @@ pub(crate) fn drive(
                 println!("gate: FAIL readback: {error}");
                 failed = true;
             },
-            None => {},
+            None => println!("gate: last game frame evidence=window (not read back)"),
         }
     }
     // Taken while the browser is alive, so the helper processes are still running.

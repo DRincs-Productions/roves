@@ -248,6 +248,14 @@ hosted runner the frames are CEF's software output (section "Software paint"), s
 release is exercised there too. A game packaged with `--splash` gets its native mode and the
 overlay hand-off of the Windows player (section "Custom startup screen" there).
 
+## Windowed view
+
+`--roves-view=window` (packaged game, off by default): Chromium presents into its own window over
+the player's instead of off-screen. Windows player README, section "Windowed view"; the shared
+part is `session.rs` and `page_frame.rs`. Here it needs X11 on both sides, as the off-screen path.
+Log lines: `gate: page frame shown count=N path=window`, `gate: browser window shown=true`,
+`gate: first game frame after load-end ... evidence=window` (no frame is read back).
+
 ## Application icon
 
 The window icon follows the players' project-icon contract (`window_icon.rs`,

@@ -56,6 +56,8 @@ struct WeldRenderHandlerInner {
     ime: Arc<crate::ime::LatestComposition>,
     events: Arc<WebEventQueue>,
     metrics: Arc<Mutex<crate::view::ViewMetrics>>,
+    /// Chromium owns the window, pointer and pop-ups (`CefSurfaceConfig::parent_window`).
+    windowed: bool,
     /// Main-frame navigation veto, see [`crate::navigation`].
     navigation: Arc<crate::navigation::NavigationGuard>,
     /// `Some` in software mode (`OnPaint`), see [`crate::cpu_paint`].
@@ -76,6 +78,9 @@ pub struct LinuxCefProducer {
     browser_id: i32,
     #[cfg(feature = "cef-runtime")]
     browser: cef::Browser,
+    /// Windowed browsers: where the child window sits.
+    #[cfg(feature = "cef-runtime")]
+    view: Option<crate::ViewPlacement>,
     #[cfg(feature = "cef-runtime")]
     metrics: Arc<Mutex<crate::view::ViewMetrics>>,
     frame_slot: Arc<Mutex<PendingFrameSlot>>,
@@ -158,6 +163,7 @@ impl LinuxCefProducer {
                 ime: ime.clone(),
                 events: events.clone(),
                 metrics: metrics.clone(),
+                windowed: config.surface.parent_window.is_some(),
                 navigation: navigation.clone(),
                 software: software.clone(),
             };
@@ -211,17 +217,25 @@ impl LinuxCefProducer {
                 events.clone(),
             );
 
-            let window_info = cef::WindowInfo {
-                windowless_rendering_enabled: 1,
-                // 0 selects CEF's software output: OnPaint with a BGRA buffer
-                // instead of OnAcceleratedPaint (see crate::cpu_paint).
-                shared_texture_enabled: i32::from(software.is_none()),
-                // external_begin_frame_enabled = 0 lets CEF drive paints
-                // itself at `windowless_frame_rate`. Setting it to 1 would
-                // require the host to call SendExternalBeginFrame on every
-                // tick (e.g. to genlock with the host renderer's vsync).
-                external_begin_frame_enabled: 0,
-                ..Default::default()
+            let view = config.surface.parent_window.map(|_| crate::ViewPlacement {
+                x: config.surface.view_position.0,
+                y: config.surface.view_position.1,
+                size: initial_size,
+            });
+            let window_info = match (config.surface.parent_window, view) {
+                (Some(parent), Some(view)) => crate::native_view::window_info(parent, view)?,
+                _ => cef::WindowInfo {
+                    windowless_rendering_enabled: 1,
+                    // 0 selects CEF's software output: OnPaint with a BGRA buffer
+                    // instead of OnAcceleratedPaint (see crate::cpu_paint).
+                    shared_texture_enabled: i32::from(software.is_none()),
+                    // external_begin_frame_enabled = 0 lets CEF drive paints
+                    // itself at `windowless_frame_rate`. Setting it to 1 would
+                    // require the host to call SendExternalBeginFrame on every
+                    // tick (e.g. to genlock with the host renderer's vsync).
+                    external_begin_frame_enabled: 0,
+                    ..Default::default()
+                },
             };
             let browser_settings = cef::BrowserSettings {
                 windowless_frame_rate: config.surface.frame_rate as _,
@@ -257,6 +271,7 @@ impl LinuxCefProducer {
             return Ok(LinuxCefProducer {
                 browser_id,
                 browser,
+                view,
                 metrics,
                 frame_slot,
                 popup_slot,
@@ -285,6 +300,17 @@ impl LinuxCefProducer {
             Err(WeldError::SurfaceCreation(
                 "Linux CEF vtable wiring requires the `cef-runtime` feature".into(),
             ))
+        }
+    }
+}
+
+#[cfg(feature = "cef-runtime")]
+impl LinuxCefProducer {
+    /// Windowed browsers: hands the wanted placement to the child window.
+    fn place_window(&self) -> Result<(), WeldError> {
+        match (self.view, self.browser.host()) {
+            (Some(view), Some(host)) => crate::native_view::place(&host, view),
+            _ => Ok(()),
         }
     }
 }
@@ -399,6 +425,10 @@ impl LinuxCefProducer {
 impl CefSurfaceProducer for LinuxCefProducer {
     fn surface_mode(&self) -> CefSurfaceMode {
         #[cfg(feature = "cef-runtime")]
+        if self.view.is_some() {
+            return CefSurfaceMode::Windowed;
+        }
+        #[cfg(feature = "cef-runtime")]
         if let Some(software) = &self.software {
             return software.surface_mode();
         }
@@ -475,12 +505,34 @@ impl CefSurfaceProducer for LinuxCefProducer {
         #[cfg(feature = "cef-runtime")]
         {
             self.metrics.lock().unwrap().set_size(size);
+            if let Some(view) = self.view.as_mut() {
+                view.size = size;
+                return self.place_window();
+            }
             if let Some(host) = self.browser.host() {
                 host.was_resized();
             }
             return Ok(());
         }
         Err(pending("cef_browser_host_t::was_resized"))
+    }
+
+    fn place_view(&mut self, x: i32, y: i32) -> Result<(), WeldError> {
+        #[cfg(feature = "cef-runtime")]
+        if let Some(view) = self.view.as_mut() {
+            (view.x, view.y) = (x, y);
+            return self.place_window();
+        }
+        Err(WeldError::PlatformUnsupported("this producer has no browser window"))
+    }
+
+    fn host_window_moved(&mut self) {
+        #[cfg(feature = "cef-runtime")]
+        if self.view.is_some()
+            && let Some(host) = self.browser.host()
+        {
+            host.notify_move_or_resize_started();
+        }
     }
 
     fn request_script_result(&mut self, id: WebRequestId, script: &str) -> Result<(), WeldError> {
@@ -573,6 +625,9 @@ impl CefSurfaceProducer for LinuxCefProducer {
     fn set_visible(&mut self, visible: bool) -> Result<(), WeldError> {
         #[cfg(feature = "cef-runtime")]
         if let Some(host) = self.browser.host() {
+            if self.view.is_some() {
+                return crate::native_view::show(&host, visible);
+            }
             host.was_hidden(if visible { 0 } else { 1 });
             return Ok(());
         }
@@ -634,6 +689,16 @@ impl CefSurfaceProducer for LinuxCefProducer {
     }
 
     fn ime_commit_text(&mut self, text: &str) -> Result<(), WeldError> {
+        // CEF's IME calls are for off-screen browsers only; this is the same insertion.
+        #[cfg(feature = "cef-runtime")]
+        if self.view.is_some() {
+            let message = serde_json::json!({
+                "id": INSERT_TEXT_ID,
+                "method": "Input.insertText",
+                "params": { "text": text },
+            });
+            return self.send_devtools_message(&message.to_string());
+        }
         #[cfg(feature = "cef-runtime")]
         if let Some(host) = self.browser.host() {
             let text: cef::CefString = text.into();
@@ -677,6 +742,10 @@ impl CefSurfaceProducer for LinuxCefProducer {
         #[cfg(feature = "cef-runtime")]
         {
             self.metrics.lock().unwrap().set_scale(scale);
+            if self.view.is_some() {
+                // Chromium follows the display of its own window.
+                return Ok(());
+            }
             // CEF only re-reads GetViewRect / GetScreenInfo when told the view
             // changed, so a scale change has to be announced like a resize or
             // nothing repaints at the new density.
@@ -728,6 +797,9 @@ impl CefSurfaceProducer for LinuxCefProducer {
     fn request_repaint(&mut self) -> Result<(), WeldError> {
         #[cfg(feature = "cef-runtime")]
         {
+            if self.view.is_some() {
+                return Err(WeldError::PlatformUnsupported("a browser window repaints itself"));
+            }
             if let Some(host) = self.browser.host() {
                 // The same pair `resize` uses: was_resized makes CEF re-query
                 // the view rect, invalidate asks for the paint itself.
@@ -1181,6 +1253,10 @@ impl CefSurfaceProducer for LinuxCefProducer {
         Err(pending("cef_browser_host_t::close_browser"))
     }
 }
+
+/// CDP message id of a windowed browser's `Input.insertText`; its reply carries nothing.
+#[cfg(feature = "cef-runtime")]
+const INSERT_TEXT_ID: i32 = i32::MAX;
 
 fn pending(op: &'static str) -> WeldError {
     WeldError::BrowserOp(format!(

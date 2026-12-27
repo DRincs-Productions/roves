@@ -365,6 +365,7 @@ cef::wrap_life_span_handler! {
         events: Arc<WebEventQueue>,
         scripts: Arc<crate::app::PendingScripts>,
         cookies: Arc<crate::cookies::CookieJar>,
+        windowed: bool,
     }
 
     impl LifeSpanHandler {
@@ -399,6 +400,15 @@ cef::wrap_life_span_handler! {
             1 // cancel popup creation
         }
 
+        fn do_close(&self, browser: Option<&mut cef::Browser>) -> ::std::os::raw::c_int {
+            if self.windowed
+                && let Some(browser) = browser
+            {
+                crate::native_view::close(browser);
+            }
+            0 // CEF's default handling
+        }
+
         fn on_before_close(&self, _browser: Option<&mut cef::Browser>) {
             log::debug!("CEF on_before_close");
             self.scripts.fail_all("browser closed");
@@ -412,8 +422,9 @@ impl WeldLifeSpanHandler {
         events: Arc<WebEventQueue>,
         scripts: Arc<crate::app::PendingScripts>,
         cookies: Arc<crate::cookies::CookieJar>,
+        windowed: bool,
     ) -> cef::LifeSpanHandler {
-        Self::new(events, scripts, cookies)
+        Self::new(events, scripts, cookies, windowed)
     }
 }
 
@@ -634,6 +645,9 @@ cef::wrap_display_handler! {
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> ::std::os::raw::c_int {
+            if self.inner.windowed {
+                return 0; // Chromium sets the pointer of its own window
+            }
             self.inner.cursor.set(crate::cursor::from_cef(type_));
             1 // handled: under OSR the host owns the pointer
         }

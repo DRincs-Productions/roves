@@ -144,6 +144,10 @@ impl Input {
                 | WindowEvent::Maximized
                 | WindowEvent::Exposed
                 | WindowEvent::Shown => producer.set_visible(true),
+                WindowEvent::Moved(..) => {
+                    producer.host_window_moved();
+                    return None;
+                },
                 WindowEvent::DisplayChanged(_) => producer.set_scale_factor(window.display_scale()),
                 _ => return None,
             },
@@ -350,6 +354,12 @@ fn user_input_name(event: &Event) -> Option<&'static str> {
         Event::TextInput { .. } => "text-input",
         _ => return None,
     })
+}
+
+/// Whether `event` is page input rather than a window event.
+#[cfg(not(windows))]
+pub(crate) fn is_user_input(event: &Event) -> bool {
+    user_input_name(event).is_some()
 }
 
 fn cursor_icon(shape: &CursorShape) -> SystemCursor {

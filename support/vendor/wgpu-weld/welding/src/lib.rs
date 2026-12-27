@@ -97,6 +97,8 @@ mod cef_input;
 #[cfg(feature = "cef-runtime")]
 mod drag;
 #[cfg(feature = "cef-runtime")]
+mod native_view;
+#[cfg(feature = "cef-runtime")]
 mod profile;
 #[cfg(feature = "cef-runtime")]
 mod snapshot;
@@ -135,11 +137,16 @@ pub use native_frame::{
     HostWgpuContext, ImportError, ImportedTexture, InteropBackend, NativeFrame, NativeFrameKind,
     NativeFramePixelFormat, WgpuTextureImporter,
 };
+#[cfg(feature = "cef-runtime")]
+pub use native_view::ViewPlacement;
 pub use navigation::MainFrameNavigationPolicy;
 pub use permissions::{PermissionId, PermissionKind};
 #[cfg(all(feature = "cef-runtime", target_os = "windows"))]
 pub use runtime::CefWindowsSandboxContext;
 pub use runtime::{CefLogSeverity, CefRuntime, CefRuntimeConfig, CefSandboxMode};
+/// The crate of [`CefSurfaceConfig::parent_window`].
+#[cfg(feature = "cef-runtime")]
+pub use raw_window_handle;
 pub use surface::{
     BrowserFeatureStatus, CefSurfaceCapabilities, CefSurfaceConfig, CefSurfaceEvent,
     CefSurfaceMode, CefSurfaceProducer, ContactDevice, ContextMenuTarget, Cookie, CursorShape,

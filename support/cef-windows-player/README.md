@@ -1294,6 +1294,32 @@ engine binary is required. A target without this support (any non-Windows target
 release older than the one that ships the bridge) must fail with a clear error instead of
 silently producing a package without MCP.
 
+## Windowed view (`--roves-view=window`, off by default; implemented 2026-12-27)
+
+By default the player renders the page off-screen: Chromium captures each frame, welding copies
+it and wgpu draws and presents it. With `--roves-view=window` (game mode, all three players)
+Chromium presents by itself into a child window that covers the player's client area, as in any
+Chrome window. The page then has about Chrome's input latency and the player's process does
+almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra diretta").
+
+- welding creates the browser with `CefSurfaceConfig::parent_window` (`ROVES_PATCHES.md`,
+  change 8). Host API, navigation policy, dialogs, DevTools channel, MCP and synthetic input are
+  the same code as off-screen. Mouse, keyboard, IME, cursor and `<select>` lists are Chromium's
+  own.
+- Startup screen: the child window starts next to the client area, outside the visible part,
+  where the page still runs and paints, and wgpu draws the startup screen as before. `page_frame.rs`
+  learns that the page has drawn from its own `requestAnimationFrame` (one `Runtime.evaluate` on the
+  DevTools channel); then the window moves over the client area. A custom startup screen that
+  comes back moves it out again.
+- Minimized: Chromium's window is hidden, so the page gets `visibilitychange` and no frames.
+- Log: `page frame clock=chromium`, `page frame shown count=N path=window`,
+  `browser window shown=true`. There is no frame to read back, so the frame statistics and
+  `--roves-timings` say nothing about the page's frames: measure from the screen.
+
+Not the default yet. Open: the Steam overlay (Chromium presents in its GPU process, where the
+overlay may not attach); several monitors with different scale or refresh rate, because the hidden
+window may count as being on the neighbouring one until it is shown.
+
 ## Software paint (WARP and PCs without a GPU; implemented 2026-11-25, not yet run in CI)
 
 Accelerated OSR delivers no importable frame on WARP (`Microsoft Basic Render Driver`,
