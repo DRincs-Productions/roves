@@ -58,7 +58,7 @@ pub(crate) use win32::{close, place, show, window_info};
 pub(crate) use x11::{place, show, window_info};
 
 #[cfg(target_os = "macos")]
-pub(crate) use appkit::{close, place, show, window_info};
+pub(crate) use appkit::{close, place, send_key, show, window_info};
 
 /// CEF's UI thread owns the browser's window and is not the host's thread: every call is
 /// asynchronous, so the host never waits for a busy browser. A stale handle only makes a call
@@ -245,10 +245,11 @@ mod appkit {
         runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
         sel,
     };
-    use objc2_app_kit::NSView;
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView};
+    use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 
     use super::*;
+    use crate::surface::{KeyEvent, KeyEventKind};
 
     fn view(host: &cef::BrowserHost) -> Result<&NSView, WeldError> {
         // SAFETY: CEF's `CefBrowserHostView`, which lives as long as the browser window; the
@@ -350,6 +351,55 @@ mod appkit {
     /// state of the window.
     pub(crate) fn show(host: &cef::BrowserHost, visible: bool) -> Result<(), WeldError> {
         view(host)?.setHidden(!visible);
+        Ok(())
+    }
+
+    /// A key down or up of the host's. Chromium's own view only takes keys inside an AppKit key
+    /// event (`RenderWidgetHostViewMac::GetWidgetForKeyboardEvent`), so CEF's `SendKeyEvent` is
+    /// dropped here: the view gets the `NSEvent` CEF would have made of it.
+    pub(crate) fn send_key(host: &cef::BrowserHost, key: &KeyEvent) -> Result<(), WeldError> {
+        let browser = view(host)?;
+        let page = || {
+            let responder = browser.window()?.firstResponder()?;
+            let page = responder.downcast::<NSView>().ok()?;
+            page.isDescendantOf(browser).then_some(page)
+        };
+        let page = page()
+            .or_else(|| {
+                host.set_focus(1);
+                page()
+            })
+            .ok_or_else(|| WeldError::BrowserOp("the page has no keyboard focus".into()))?;
+        // No character: a modifier key.
+        let kind = match (key.character, key.kind) {
+            (None, _) => NSEventType::FlagsChanged,
+            (_, KeyEventKind::KeyUp) => NSEventType::KeyUp,
+            _ => NSEventType::KeyDown,
+        };
+        let mut flags = NSEventModifierFlags::empty();
+        flags.set(NSEventModifierFlags::Shift, key.modifiers.shift);
+        flags.set(NSEventModifierFlags::Control, key.modifiers.ctrl);
+        flags.set(NSEventModifierFlags::Option, key.modifiers.alt);
+        flags.set(NSEventModifierFlags::Command, key.modifiers.meta);
+        let characters = NSString::from_str(&key.character.map(String::from).unwrap_or_default());
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            kind,
+            NSPoint::ZERO,
+            flags,
+            NSProcessInfo::processInfo().systemUptime(),
+            0,
+            None,
+            &characters,
+            &characters,
+            false,
+            key.native_key_code as u16,
+        )
+        .ok_or_else(|| WeldError::BrowserOp("AppKit refused the key event".into()))?;
+        match kind {
+            NSEventType::KeyDown => page.keyDown(&event),
+            NSEventType::KeyUp => page.keyUp(&event),
+            _ => page.flagsChanged(&event),
+        }
         Ok(())
     }
 

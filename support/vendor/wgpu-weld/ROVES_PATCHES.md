@@ -245,6 +245,10 @@ whether it is on screen and `host_window_moved` is `NotifyMoveOrResizeStarted`. 
   `removeFromSuperview`. CEF asks the application class for `isHandlingSendEvent` and
   `setHandlingSendEvent:` (`CefAppProtocol`), which Chromium calls around `<select>` menus and
   drags: they are added to `NSApplication`, since the class in use is the window library's.
+  Host keys
+  go to Chromium's view as the `NSEvent` CEF would have built, and host text as DevTools
+  `Input.dispatchKeyEvent`: Chromium's own view drops CEF's `SendKeyEvent`
+  (`RenderWidgetHostViewMac::GetWidgetForKeyboardEvent` needs an AppKit key event in progress).
 
 Libraries: `x11rb` 0.14 (MIT/Apache-2.0) and `objc2-app-kit` 0.3 (Zlib/Apache-2.0/MIT, the family
 already used here) instead of hand-written bindings; SDL3 has no call for a foreign child window.

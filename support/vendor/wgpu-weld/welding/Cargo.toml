@@ -78,8 +78,11 @@ objc2 = "0.6.3"
 # The child view of a windowed browser (Roves change 8, src/native_view.rs).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSEvent",
+    "NSGraphicsContext",
     "NSResponder",
     "NSView",
+    "NSWindow",
     "objc2-core-foundation",
 ] }
 objc2-foundation = "0.3.2"

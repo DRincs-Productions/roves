@@ -28,7 +28,7 @@ use crate::{
     runtime::CefRuntime,
     surface::{
         CefSurfaceConfig, CefSurfaceEvent, CefSurfaceMode, CefSurfaceProducer, FocusDirection,
-        KeyEvent, MouseEvent, WebEventQueue, WebRequestId,
+        KeyEvent, KeyEventKind, MouseEvent, WebEventQueue, WebRequestId,
     },
 };
 
@@ -1248,6 +1248,21 @@ impl CefSurfaceProducer for MacosCefProducer {
     fn send_keyboard_input(&mut self, event: KeyEvent) -> Result<(), WeldError> {
         #[cfg(feature = "cef-runtime")]
         if let Some(host) = self.browser.host() {
+            if self.view.is_some() {
+                // Typed text goes the DevTools way: a character is no AppKit key event.
+                return match (event.kind, event.character) {
+                    (KeyEventKind::Char, None) => Ok(()),
+                    (KeyEventKind::Char, Some(text)) => {
+                        let message = serde_json::json!({
+                            "id": TYPE_TEXT_ID,
+                            "method": "Input.dispatchKeyEvent",
+                            "params": { "type": "char", "text": text, "key": text },
+                        });
+                        self.send_devtools_message(&message.to_string())
+                    }
+                    _ => crate::native_view::send_key(&host, &event),
+                };
+            }
             crate::cef_input::send_key(&host, &event);
             return Ok(());
         }
@@ -1311,6 +1326,10 @@ impl CefSurfaceProducer for MacosCefProducer {
         Err(pending("cef_browser_host_t::close_browser"))
     }
 }
+
+/// CDP message id of a windowed browser's typed text; its reply carries nothing.
+#[cfg(feature = "cef-runtime")]
+const TYPE_TEXT_ID: i32 = i32::MAX;
 
 fn pending(op: &'static str) -> WeldError {
     WeldError::BrowserOp(format!(
