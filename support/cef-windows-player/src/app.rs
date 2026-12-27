@@ -361,6 +361,14 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
                 .push((name.to_owned(), value.map(str::to_owned)));
         }
     }
+    if options.windowed && steam.is_some() {
+        // The Steam overlay draws in the swap chains of the game's process; in this view they
+        // are Chromium's. Not without Steam: the GPU process and its sandbox stay.
+        config
+            .command_line_switches
+            .push(("in-process-gpu".to_owned(), None));
+        log.line(format_args!("gpu in-process=true reason=steam-overlay"));
+    }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,
         Err(error) => {

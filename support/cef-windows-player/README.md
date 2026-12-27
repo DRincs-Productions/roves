@@ -1316,8 +1316,16 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   `browser window shown=true`. There is no frame to read back, so the frame statistics and
   `--roves-timings` say nothing about the page's frames: measure from the screen.
 
-Not the default yet. Open: the Steam overlay (Chromium presents in its GPU process, where the
-overlay may not attach); several monitors with different scale or refresh rate, because the hidden
+- Steam overlay: it draws in the swap chains of the game's process, and here the page's one is
+  Chromium's. With Steam running the player therefore adds `--in-process-gpu` (`gpu
+  in-process=true`), which moves Chromium's GPU code out of its sandboxed process; without Steam
+  nothing changes. CI opens an overlay with Shift+Tab over both views
+  (`steam-overlay-fixture/smoke.py`, GSE emulator): it covers the page, and without the switch it
+  does not. Valve's own overlay module, loaded in CI without an account, runs with the player
+  without crashes; the real overlay's drawing has not been seen.
+
+Not the default yet. Open: the overlay of a real Steam client; a window larger than the whole
+desktop leaves a black strip (Windows caps the size of Chromium's inner window); several monitors with different scale or refresh rate, because the hidden
 window may count as being on the neighbouring one until it is shown.
 
 ## Software paint (WARP and PCs without a GPU; implemented 2026-11-25, not yet run in CI)

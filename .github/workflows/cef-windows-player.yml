@@ -2014,6 +2014,23 @@ jobs:
           if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $failed = $true }
           if (-not $failed) { Write-Output "::notice::Steam host API verified under EMULATION (GSE $env:GSE_TAG, App ID 480), not against the real Steam client" }
           if ($failed) { exit 1 }
+      # The overlay over both views (README "Windowed view"), with the emulator's experimental
+      # build in the package of the step above: Shift+Tab must cover the page.
+      - name: Steam overlay under the GSE emulator, both views (emulation, WARP)
+        if: (success() || failure()) && steps.steam_bundle.outcome == 'success'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'cef-steam-emulation'
+          $pkg = Join-Path $out 'package'
+          $emu = Get-ChildItem -LiteralPath (Join-Path $out 'gse') -Recurse -File -Filter 'steam_api64.dll' | Where-Object { $_.FullName -match '\\experimental\\x64\\' } | Select-Object -First 1
+          if (-not $emu) { Write-Output '::error::experimental\x64\steam_api64.dll not found'; exit 1 }
+          Copy-Item -LiteralPath $emu.FullName -Destination (Join-Path $pkg 'steam_api64.dll') -Force
+          Set-Content -LiteralPath (Join-Path $pkg 'steam_settings/configs.overlay.ini') -Value "[overlay::general]`nenable_experimental_overlay=1`nhook_delay_sec=10`n"
+          Remove-Item -LiteralPath (Join-Path $pkg 'game') -Recurse -Force
+          Copy-Item -LiteralPath 'support/cef-windows-player/steam-overlay-fixture/game' -Destination $pkg -Recurse
+          python -m pip install --quiet pillow
+          python support/cef-windows-player/steam-overlay-fixture/smoke.py $pkg (Join-Path $env:RUNNER_TEMP 'cef-steam-overlay-run')
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       # The directly playable Steam package (README "Steam", "Releases"): the plain package with
       # the Steam play.dll and steam_api64.dll, licenses and checksums refreshed
       # (packaging/steam_package.ps1, which also gates that the two bundles differ only there).
@@ -2306,6 +2323,7 @@ jobs:
             ${{ runner.temp }}/cef-vn-player-run/refused-*.stderr.txt
             ${{ runner.temp }}/cef-host-api/*.log
             ${{ runner.temp }}/cef-steam-emulation/*.log
+            ${{ runner.temp }}/cef-steam-overlay-run/*
             ${{ runner.temp }}/cef-steam-package-run/*.log
             ${{ runner.temp }}/cef-win-steam-build.log
             ${{ runner.temp }}/vnt-npm-ci.log

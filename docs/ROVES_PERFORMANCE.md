@@ -93,7 +93,8 @@ prototipo; due giri alternati, un valore per giro.
 - Totale dei frame persi nelle quattro prove: 71, 18 e 4.
 - Con la finestra nascosta o mostrata di nuovo la pagina riceve `visibilitychange` in
   37-140 ms, come nel percorso attuale (29-83 ms).
-- Limiti: due giri, una sola GPU, 60 Hz; overlay di Steam non ancora provato.
+- Limiti: due giri, una sola GPU, 60 Hz. Con Steam attivo il player aggiunge `--in-process-gpu`
+  (serve all'overlay): misurato solo sul prototipo, nella tabella sopra.
 
 ## Protocollo
 

@@ -1,0 +1,90 @@
+"""Does a Steam overlay open over the game, in both views? (Windows CI)
+
+smoke.py <package> <out>: <package> is the Steam player with the GSE emulator's experimental
+steam_api64.dll, whose overlay hooks the swap chains of the player's process, as Steam's does.
+The fixture page is plain green, so any other colour after Shift+Tab is the overlay.
+"""
+import ctypes
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+from PIL import ImageGrab
+
+VIEWS = {
+    "offscreen": [],
+    # The runner has no GPU: a Direct3D 11 swap chain on WARP instead of software compositing.
+    "window": ["--roves-view=window", "--ignore-gpu-blocklist", "--use-angle=d3d11-warp"],
+}
+SHIFT, TAB, KEY_UP = 0x10, 0x09, 2
+user32 = ctypes.WinDLL("user32")
+
+
+def window_area(pid):
+    """The visible part of the process' window, without its frame."""
+    areas = []
+
+    def each(window, _):
+        owner, rect = wintypes.DWORD(), wintypes.RECT()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        user32.GetWindowRect(window, ctypes.byref(rect))
+        if owner.value == pid and user32.IsWindowVisible(window) and rect.right - rect.left > 300:
+            areas.append((max(rect.left, 0) + 20, max(rect.top, 0) + 60, rect.right - 20, rect.bottom - 60))
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return areas[0]
+
+
+def page_green(area, path):
+    """Share of the page's own green in the left half of the window."""
+    screen = ImageGrab.grab().convert("RGB")
+    screen.save(path)
+    left, top, right, bottom = area
+    part = screen.crop((left, top, (left + min(right, screen.width)) // 2, min(bottom, screen.height - 60)))
+    green = sum(n for n, (r, g, b) in part.getcolors(1 << 24) if r < 12 and b < 12 and 90 < g < 120)
+    return green / (part.width * part.height)
+
+
+def key(code, flags=0):
+    user32.keybd_event(code, user32.MapVirtualKeyW(code, 0), flags, 0)
+    time.sleep(0.1)
+
+
+def check(package, out, view, arguments):
+    log = out / f"{view}.log"
+    process = subprocess.Popen(
+        [package / "play.exe", "--roves-isolated-profile", "--roves-no-error-dialog", "--roves-timeout-ms=60000",
+         "--roves-auto-close-ms=30000", f"--roves-log={log}", *arguments], cwd=out)
+    try:
+        deadline = time.time() + 60
+        while not (log.exists() and "startup released" in log.read_text("utf8", "replace")):
+            assert process.poll() is None and time.time() < deadline, f"{view}: the game did not start"
+            time.sleep(0.2)
+        time.sleep(20)  # hook_delay_sec=10: only what still presents is found, not the startup screen
+        area = window_area(process.pid)
+        user32.SetCursorPos((area[0] + area[2]) // 2, (area[1] + area[3]) // 2)
+        user32.mouse_event(2, 0, 0, 0, 0)
+        user32.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(1)
+        before = page_green(area, out / f"{view}-before.png")
+        for code, flags in ((SHIFT, 0), (TAB, 0), (TAB, KEY_UP), (SHIFT, KEY_UP)):
+            key(code, flags)
+        time.sleep(2)
+        after = page_green(area, out / f"{view}-after.png")
+        exit_code = process.wait(60)
+    finally:
+        if process.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    ok = before > 0.95 and after < 0.05 and exit_code == 0
+    print(f"::{'notice' if ok else 'error'}::overlay (GSE) {view}: page green {before:.0%} before and "
+          f"{after:.0%} after Shift+Tab, exit={exit_code}", flush=True)
+    return ok
+
+
+if __name__ == "__main__":
+    package, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    out.mkdir(parents=True)
+    sys.exit(0 if all([check(package, out, *view) for view in VIEWS.items()]) else 1)
