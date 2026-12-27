@@ -42,7 +42,10 @@ use welding::{
 use crate::{
     external_link::{ExternalLinks, main_frame_policy},
     game_rules::{load_status_ok, on_origin},
-    gate::{Gpu, distinct_colours, env_u64, frame_pixels, renderer_sandboxed, write_bmp},
+    gate::{
+        AutoreleasePool, Gpu, distinct_colours, env_u64, frame_pixels, renderer_sandboxed,
+        write_bmp,
+    },
     page_frame::View,
     session::{Frames, Session},
 };
@@ -125,6 +128,7 @@ pub(crate) fn drive(
     let mut prepared = MacosCefProducer::prepare_profile(runtime, &config)
         .map_err(|e| format!("CEF game profile: {e}"))?;
     let mut producer = loop {
+        let _pool = AutoreleasePool::push();
         for event in events.poll_iter() {
             if matches!(
                 event,
@@ -184,6 +188,7 @@ pub(crate) fn drive(
     let mut timed_out = false;
 
     while close_source.is_none() && !failed {
+        let _pool = AutoreleasePool::push();
         for event in events.poll_iter() {
             match event {
                 Event::Quit { .. } => close_source = close_source.or(Some("quit")),

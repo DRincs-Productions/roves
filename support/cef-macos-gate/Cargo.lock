@@ -1885,6 +1885,7 @@ dependencies = [
  "memmap2",
  "mime_guess",
  "nodejs-semver",
+ "objc2",
  "open",
  "pollster",
  "quick_cache",

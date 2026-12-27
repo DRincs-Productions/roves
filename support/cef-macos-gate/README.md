@@ -240,6 +240,8 @@ rules (`CustomSplash`, Windows README section "Custom startup screen").
 the player's instead of off-screen. Windows player README, section "Windowed view"; the shared
 part is `session.rs` and `page_frame.rs`. Here it only differs in input: real keys and mouse moves
 that SDL also sees are not forwarded a second time.
+CEF reports the browser closed when its `NSView` is deallocated, so every loop turn has its own
+autorelease pool (`AutoreleasePool`): without one the view, and the browser, never went away.
 Log lines: `gate: page frame shown count=N path=window`, `gate: browser window shown=true`,
 `gate: first game frame after load-end ... evidence=window` (no frame is read back).
 

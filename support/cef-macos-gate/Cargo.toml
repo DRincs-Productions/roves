@@ -124,3 +124,5 @@ ab_glyph = "0.2.32"
 # bundle.rs only: cef's `BundleInfo::version` is a semver::Version (cef enables semver for
 # its macOS build-util; this names the same crate).
 semver = "1"
+# The autorelease pool of each loop turn (already there through welding).
+objc2 = "0.6.3"

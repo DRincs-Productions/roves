@@ -593,6 +593,26 @@ mod gate {
         }
     }
 
+    /// An autorelease pool from here to the end of the scope: one per loop turn, as
+    /// `[NSApp run]` has. Without it AppKit objects released outside CEF's and SDL's own pools
+    /// live until the process ends, and with a windowed browser's view the browser never closes.
+    pub(crate) struct AutoreleasePool(*mut std::ffi::c_void);
+
+    impl AutoreleasePool {
+        pub(crate) fn push() -> Self {
+            // SAFETY: popped by `drop` on this thread (a raw pointer is not `Send`), in the
+            // reverse order of any pool pushed after it.
+            Self(unsafe { objc2::ffi::objc_autoreleasePoolPush() })
+        }
+    }
+
+    impl Drop for AutoreleasePool {
+        fn drop(&mut self) {
+            // SAFETY: the pool pushed by `push`.
+            unsafe { objc2::ffi::objc_autoreleasePoolPop(self.0) }
+        }
+    }
+
     /// Closes the browser and pumps CEF until `OnBeforeClose` (Chromium closes every browser
     /// before quitting, `chrome/browser/app_controller_mac.mm` `tryToTerminateApplication`;
     /// CEF requires `OnBeforeClose` before `CefShutdown`). A close that does not complete
@@ -604,13 +624,15 @@ mod gate {
         code: i32,
     ) -> i32 {
         let started = Instant::now();
-        if let Err(error) = producer.close() {
+        if let Err(error) = objc2::rc::autoreleasepool(|_| producer.close()) {
             println!("gate: FAIL close: {error}");
             return 1;
         }
         while !BROWSER_CLOSED.load(Ordering::SeqCst) && started.elapsed() < CLOSE_TIMEOUT {
-            for _ in events.poll_iter() {}
-            runtime.do_message_loop_work();
+            objc2::rc::autoreleasepool(|_| {
+                for _ in events.poll_iter() {}
+                runtime.do_message_loop_work();
+            });
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(producer);
@@ -958,6 +980,7 @@ mod gate {
         let mut matched = false;
         let mut failed = false;
         while started.elapsed() < timeout && !matched && !failed {
+            let _pool = AutoreleasePool::push();
             for event in events.poll_iter() {
                 if let sdl3::event::Event::Quit { .. } = event {
                     println!("gate: FAIL window closed before a verdict");
