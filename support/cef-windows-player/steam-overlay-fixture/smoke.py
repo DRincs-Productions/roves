@@ -5,6 +5,7 @@ steam_api64.dll, whose overlay hooks the swap chains of the player's process, as
 The fixture page is plain green, so any other colour after Shift+Tab is the overlay.
 """
 import ctypes
+import os
 import subprocess
 import sys
 import time
@@ -83,12 +84,27 @@ def check(package, out, view, arguments):
         if process.poll() is None:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
     ok = before > 0.95 and after < 0.05 and exit_code == 0
-    print(f"::{'notice' if ok else 'error'}::overlay (GSE) {view}: page green {before:.0%} before and "
-          f"{after:.0%} after Shift+Tab, exit={exit_code}", flush=True)
+    report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}")
     return ok
+
+
+def report(ok, text):
+    print(f"::{'notice' if ok else 'error'}::overlay (GSE) {text}", flush=True)
+    # The job is past the annotations GitHub shows: the next job repeats this (step output).
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+            output.write(f"{text.split(':')[0]}={text}\n")
+
+
+def run(package, out, view, arguments):
+    try:
+        return check(package, out, view, arguments)
+    except Exception as error:
+        report(False, f"{view}: {type(error).__name__} {error}".replace("\n", " "))
+        return False
 
 
 if __name__ == "__main__":
     package, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     out.mkdir(parents=True)
-    sys.exit(0 if all([check(package, out, *view) for view in VIEWS.items()]) else 1)
+    sys.exit(0 if all([run(package, out, *view) for view in VIEWS.items()]) else 1)

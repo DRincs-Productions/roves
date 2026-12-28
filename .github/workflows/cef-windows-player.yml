@@ -70,6 +70,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 90
+    outputs:
+      overlay: ${{ steps.overlay.outputs.offscreen }} | ${{ steps.overlay.outputs.window }}
     # The repository root rust-toolchain.toml pins the engine toolchain (1.95.0), below the
     # probe's MSRV; rustup gives RUSTUP_TOOLCHAIN precedence over that file, so every cargo,
     # rustc and nested cargo spawned by the bundle binary (cef::build_util) uses 1.99.1.
@@ -2018,6 +2020,7 @@ jobs:
       # The overlay over both views (README "Windowed view"), with the emulator's experimental
       # build in the package of the step above: Shift+Tab must cover the page.
       - name: Steam overlay under the GSE emulator, both views (emulation, WARP)
+        id: overlay
         if: (success() || failure()) && steps.steam_bundle.outcome == 'success'
         shell: pwsh
         run: |
@@ -2381,6 +2384,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      - name: Steam overlay result of the windows job (its annotations are not shown)
+        shell: bash
+        env:
+          OVERLAY: ${{ needs.windows.outputs.overlay }}
+        run: echo "::notice::overlay (GSE) $OVERLAY"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

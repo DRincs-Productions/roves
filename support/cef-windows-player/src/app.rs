@@ -3959,8 +3959,11 @@ impl Probe {
                 win_event: WindowEvent::CloseRequested,
                 ..
             } => {
-                self.log.line(format_args!("close requested by the OS"));
-                self.close();
+                // Closing a windowed browser, CEF also asks the top-level window to close.
+                if self.phase != Phase::Closing {
+                    self.log.line(format_args!("close requested by the OS"));
+                    self.close();
+                }
             },
             // Deferred while suspended: the resume re-reads the size.
             Event::Window {
