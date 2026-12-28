@@ -84,8 +84,19 @@ def check(package, out, view, arguments):
         if process.poll() is None:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
     ok = before > 0.95 and after < 0.05 and exit_code == 0
-    report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}")
+    report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}"
+           + ("" if exit_code == 0 else crash(log)))
     return ok
+
+
+def crash(log):
+    """Where a crashed player stopped: Windows' own report, then the end of the player's log."""
+    time.sleep(5)  # Windows writes its report after the process ended
+    query = ("(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} "
+             "-MaxEvents 1).Properties[0,3,6,7].Value -join ' '")
+    event = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True)
+    last = log.read_text("utf8", "replace").splitlines()[-4:]
+    return f" crash: {event.stdout.strip()} log: {' / '.join(last)}"
 
 
 def report(ok, text):
