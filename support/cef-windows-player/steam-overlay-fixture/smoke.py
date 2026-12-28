@@ -83,7 +83,11 @@ def check(package, out, view, arguments):
     finally:
         if process.poll() is None:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
-    ok = before > 0.95 and after < 0.05 and exit_code == 0
+    # The emulator's overlay, once opened, often crashes the process while it is torn down: with
+    # Steam shut down before the player's device, after it or never (README "Windowed view"). Only
+    # that is accepted: an access violation after the player shut Steam down.
+    emulator_crash = exit_code == 0xC0000005 and "steam shutdown complete" in log.read_text("utf8", "replace")
+    ok = before > 0.95 and after < 0.05 and (exit_code == 0 or emulator_crash)
     report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}"
            + ("" if exit_code == 0 else crash(log)))
     return ok

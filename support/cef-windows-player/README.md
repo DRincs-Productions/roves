@@ -1328,6 +1328,11 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   (`steam-overlay-fixture/smoke.py`, GSE emulator): it covers the page, and without the switch it
   does not. Valve's own overlay module, loaded in CI without an account, runs with the player
   without crashes; the real overlay's drawing has not been seen.
+  The emulator's overlay often crashes the process at exit once it was opened (`0xC0000005`,
+  seen off-screen on WARP). Repeated CI runs with Steam shut down before the player's device (the
+  player's order), after it and never crashed 2 of 4, 4 of 4 and 2 of 2 times, the last two always
+  at the same address inside the emulator's `steam_api64.dll`. The smoke therefore accepts that
+  exit code after `steam shutdown complete`, and still reports where it happened.
 
 The Steam build stays off-screen until the overlay of a real Steam client was seen over this view.
 A standard package that a player adds to Steam as a "non-Steam game" has no Steam support of its
