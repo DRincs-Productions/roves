@@ -300,12 +300,12 @@ cef::wrap_life_span_handler! {
             self.state.browser_id.store(browser_id, Ordering::Release);
             if self.state.view.is_some() {
                 if let Some(host) = browser.host()
-                    && let Err(error) = self.state.place(&host).and_then(|()| {
-                        match self.state.visible.load(Ordering::Acquire) {
+                    && let Err(error) = crate::native_view::uncap(&host)
+                        .and_then(|()| self.state.place(&host))
+                        .and_then(|()| match self.state.visible.load(Ordering::Acquire) {
                             true => Ok(()),
                             false => crate::native_view::show(&host, false),
-                        }
-                    })
+                        })
                 {
                     log::error!("weld: {error}");
                 }

@@ -112,3 +112,11 @@ prototipo; due giri alternati, un valore per giro.
 
 Le istruzioni per avviare la build CEF e raccogliere le misure sono nel
 [README del player](../support/cef-windows-player/README.md#presentmon-comparison-with-chrome).
+
+## Vista diretta: default su Windows (28 dicembre 2026)
+
+Dal 28 dicembre 2026 i pacchetti Windows normale e MCP usano la vista diretta; Steam, macOS e
+Linux restano fuori schermo (README del player, "Windowed view"). Riferimento Chromium
+(CEF 154): `ui/views/win/hwnd_message_handler.cc`, `SizeConstraintsChanged` mette
+`WS_THICKFRAME` anche alla finestra figlia e `OnGetMinMaxInfo` lascia il massimo di Windows, cioè
+la dimensione del desktop; welding toglie lo stile, così la pagina copre anche una finestra più grande.

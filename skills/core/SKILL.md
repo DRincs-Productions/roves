@@ -11,7 +11,8 @@ Roves turns a web game (HTML/JS/CSS with an `index.html`) into a native app with
 developer compiling anything:
 
 - **Desktop (Windows x64, macOS arm64, Linux x64)**: the Roves **CEF player** (Chromium Embedded
-  Framework for the web content, SDL3 for the window and input, wgpu for presentation). Each
+  Framework for the web content, SDL3 for the window and input, wgpu for the startup screen and, where
+  Chromium does not present by itself, the game's frames). Each
   engine release publishes a prebuilt player per platform; the CLI downloads it, puts the game in
   its `game/` folder, applies the game's icon and zips the result. Three variants exist per
   platform:

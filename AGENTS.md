@@ -14,8 +14,10 @@
 Il prodotto desktop è il player CEF: `support/cef-windows-player` (Windows x64),
 `support/cef-macos-gate` (macOS arm64) e `support/cef-linux-gate` (Linux x64), pubblicati
 da `release.yml`. Chromium (CEF 154) esegue il gioco con il proprio V8; welding/grafting
-(fork temporaneo in `support/vendor/wgpu-weld`) consegnano il frame a wgpu; SDL3 gestisce
-finestra, eventi e input. Android e iOS restano sul motore Servo al tag `v0.7.15`. Il motore
+(fork temporaneo in `support/vendor/wgpu-weld`) consegnano il frame a wgpu, oppure (vista
+diretta, `--roves-view=window`, default di Windows normale e MCP dal 28 dicembre 2026)
+Chromium presenta da solo in una finestra figlia; SDL3 gestisce finestra, eventi e input.
+Android e iOS restano sul motore Servo al tag `v0.7.15`. Il motore
 Servo/V8, la probe Blitz/Deno e Netrender sono stati rimossi da `main`: non reintrodurli.
 
 Il player esegue un solo documento di gioco per finestra, con route interne (History API e

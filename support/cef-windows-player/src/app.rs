@@ -681,9 +681,9 @@ struct Options {
     /// `--roves-frame-clock=display|timer` (default `display`): the page's frames start on the
     /// display's refresh, or on CEF's own timer (for comparisons).
     display_clock: bool,
-    /// `--roves-view=window|offscreen` (default `offscreen`, game mode only): Chromium presents
-    /// into its own child window, or the player composes its off-screen frames (README
-    /// "Windowed view").
+    /// `--roves-view=window|offscreen`: Chromium presents into its own child window (games
+    /// only, their default), or the player composes its off-screen frames (default of the
+    /// Steam build and the fixture). README "Windowed view".
     windowed: bool,
     /// `--roves-warmup-ms` (default 10000).
     warmup: Duration,
@@ -937,6 +937,7 @@ impl Options {
             paints_given: false,
         };
         let mut mcp_switch = false;
+        let mut view = None;
         let mut game_dir = None;
         let mut test_key_name = None;
         let mut port = None;
@@ -968,7 +969,7 @@ impl Options {
                         _ => return Err("--roves-frame-clock must be display or timer".into()),
                     }
                 },
-                "view" => options.windowed = crate::page_frame::windowed(value)?,
+                "view" => view = Some(crate::page_frame::windowed(value)?),
                 "frame-latency" => {
                     options.frame_latency = value
                         .parse()
@@ -1122,6 +1123,8 @@ impl Options {
             },
             None => {},
         }
+        // Off-screen in the Steam build until the real overlay was seen over Chromium's window.
+        options.windowed = view.unwrap_or(options.game.is_some() && !cfg!(feature = "steam"));
         if options.windowed && options.game.is_none() {
             return Err("--roves-view=window needs a game (its frames cannot be read back)".into());
         }
@@ -3807,6 +3810,7 @@ impl Probe {
                     "suspended": s.suspended_since.is_some(),
                 })
             }),
+            "view": if self.options.windowed { "window" } else { "offscreen" },
             "frames": s.map(|s| json!({ "imported": s.imported, "presented": s.presented })),
             "input": s.and_then(|s| s.input.as_ref()).map(|input| json!({
                 "forwarded": input.forwarded,

@@ -232,7 +232,10 @@ whether it is on screen and `host_window_moved` is `NotifyMoveOrResizeStarted`. 
 
 - Windows (`windows`): `SetWindowPos` on CEF's window; visibility hides Chromium's widget window
   inside it, so the page gets `visibilitychange` and no resize (`WasHidden` only works off-screen,
-  and a zero size reached the page as a 14x14 resize while its frames went on). `DoClose` posts
+  and a zero size reached the page as a 14x14 resize while its frames went on). Chromium's widget
+  has `WS_THICKFRAME`, and Windows caps such a window at the size of the desktop
+  (`SM_CXMAXTRACK`): the style is dropped once the browser exists, or a larger host window shows
+  a strip without the page. `DoClose` posts
   `WM_CLOSE` to the child: CEF only closes the top-level window, which this kind of host keeps
   until the browser is gone.
 - Linux/X11 (`x11rb`): `ConfigureWindow` and `_NET_WM_STATE_HIDDEN` on CEF's window, which passes

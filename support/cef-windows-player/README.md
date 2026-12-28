@@ -1294,11 +1294,16 @@ engine binary is required. A target without this support (any non-Windows target
 release older than the one that ships the bridge) must fail with a clear error instead of
 silently producing a package without MCP.
 
-## Windowed view (`--roves-view=window`, off by default; implemented 2026-12-27)
+## Windowed view (`--roves-view`; implemented 2026-12-27, Windows default since 2026-12-28)
 
-By default the player renders the page off-screen: Chromium captures each frame, welding copies
-it and wgpu draws and presents it. With `--roves-view=window` (game mode, all three players)
-Chromium presents by itself into a child window that covers the player's client area, as in any
+The player has two ways to show the page, chosen with `--roves-view=window|offscreen`:
+
+| | `window` | `offscreen` |
+|---|---|---|
+| Default for | Windows standard and MCP packages | Steam packages, macOS, Linux, the fixture |
+
+Off-screen, Chromium captures each frame, welding copies it and wgpu draws and presents it. In the
+windowed view (game mode only) Chromium presents by itself into a child window that covers the player's client area, as in any
 Chrome window. The page then has about Chrome's input latency and the player's process does
 almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra diretta").
 
@@ -1324,9 +1329,15 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   does not. Valve's own overlay module, loaded in CI without an account, runs with the player
   without crashes; the real overlay's drawing has not been seen.
 
-Not the default yet. Open: the overlay of a real Steam client; a window larger than the whole
-desktop leaves a black strip (Windows caps the size of Chromium's inner window); several monitors with different scale or refresh rate, because the hidden
-window may count as being on the neighbouring one until it is shown.
+The Steam build stays off-screen until the overlay of a real Steam client was seen over this view.
+A standard package that a player adds to Steam as a "non-Steam game" has no Steam support of its
+own: start it with `--roves-view=offscreen` if the overlay does not appear.
+
+Not tested: several monitors with different scale or refresh rate, because the hidden window may
+count as being on the neighbouring one until it is shown. CI: the standard and MCP packages run
+windowed in every step (the MCP smoke also requires a page as large as the window, which is
+larger than the runner's desktop); the off-screen MCP smoke, the fixture and the Steam package
+cover the other path.
 
 ## Software paint (WARP and PCs without a GPU; implemented 2026-11-25, not yet run in CI)
 

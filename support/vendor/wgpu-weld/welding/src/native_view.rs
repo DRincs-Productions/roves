@@ -11,6 +11,7 @@
 //!
 //! - `window_info`: the CEF window description of a child window of the host's;
 //! - `place`: moves and resizes the browser's window;
+//! - `uncap` (Windows): lets the browser's window be larger than the desktop;
 //! - `show`: tells the page whether it is on screen (`document.visibilityState`; a hidden page
 //!   gets no frames). CEF's `WasHidden` is for off-screen browsers only;
 //! - `close` (not on X11, where CEF closes its own window): called from
@@ -52,7 +53,7 @@ fn rect(placement: ViewPlacement) -> cef::Rect {
 }
 
 #[cfg(windows)]
-pub(crate) use win32::{close, place, show, window_info};
+pub(crate) use win32::{close, place, show, uncap, window_info};
 
 #[cfg(target_os = "linux")]
 pub(crate) use x11::{place, show, window_info};
@@ -67,10 +68,12 @@ pub(crate) use appkit::{close, place, send_key, show, window_info};
 mod win32 {
     use cef::ImplBrowser;
     use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
         UI::WindowsAndMessaging::{
-            GW_CHILD, GetWindow, PostMessageW, SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS,
-            SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync, WM_CLOSE,
+            GW_CHILD, GWL_STYLE, GetClientRect, GetWindow, GetWindowLongPtrW, PostMessageW,
+            SW_HIDE, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WM_CLOSE,
+            WS_THICKFRAME,
         },
     };
 
@@ -111,6 +114,33 @@ mod win32 {
             )
         }
         .map_err(|error| WeldError::BrowserOp(format!("place the browser window: {error}")))
+    }
+
+    /// Chromium's widget window has a sizing border style that is never drawn in a child, and
+    /// Windows limits such a window to the size of the desktop: a larger host window would show
+    /// a strip without the page. Drops the style and gives the widget its parent's size again.
+    /// On CEF's UI thread, which owns both windows, once the browser exists.
+    pub(crate) fn uncap(host: &cef::BrowserHost) -> Result<(), WeldError> {
+        let parent = window(host);
+        let mut area = RECT::default();
+        // SAFETY: plain window calls on the thread of these windows.
+        unsafe {
+            GetWindow(parent, GW_CHILD).and_then(|widget| {
+                let style = GetWindowLongPtrW(widget, GWL_STYLE);
+                SetWindowLongPtrW(widget, GWL_STYLE, style & !(WS_THICKFRAME.0 as isize));
+                GetClientRect(parent, &mut area)?;
+                SetWindowPos(
+                    widget,
+                    None,
+                    0,
+                    0,
+                    area.right,
+                    area.bottom,
+                    SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                )
+            })
+        }
+        .map_err(|error| WeldError::BrowserOp(format!("uncap the browser window: {error}")))
     }
 
     /// Chromium does not follow the minimized state of a foreign parent window, so its own

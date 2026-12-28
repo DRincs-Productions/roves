@@ -36,7 +36,7 @@
 //          is required to succeed only if the game accepts input yet, otherwise to be refused
 //          as not ready; clean exit and session removal.
 //
-// ROVES_SMOKE_VIEW=window launches the player with --roves-view=window (README "Windowed view").
+// ROVES_SMOKE_VIEW=window|offscreen launches the player with that --roves-view (README "Windowed view").
 //
 // Exit codes: 0, or on macOS/Linux 2 when the runner produced no frame (the player logs
 // NO_ACCELERATED_FRAME / NO_FRAME; the bridge checks still ran). On Windows, package mode
@@ -344,6 +344,18 @@ async function fixture([exe, fixtureDir, out]) {
     });
     assert.deepEqual(page, { origin: record.origin, title: "roves mcp fixture", ready: true });
     assert.equal(state.page_capability, "registered");
+
+    // The page covers the whole window, also when that is larger than the desktop (CI: 1024x768).
+    if (WINDOWS) {
+      await until("page as large as the window", 10_000, async () => {
+        const { window: { pixel_width, pixel_height }, view } = await client.value("get_state");
+        const size = await client.value("evaluate_script", {
+          expression: "[innerWidth, innerHeight].map((v) => Math.round(v * devicePixelRatio))",
+        });
+        log(`page ${size.join("x")} window ${pixel_width}x${pixel_height} view=${view}`);
+        return { done: Math.abs(size[0] - pixel_width) <= 1 && Math.abs(size[1] - pixel_height) <= 1 };
+      });
+    }
 
     // isMcpEnabled(): the entry script (first page code) already saw a read-only true marker.
     assert.deepEqual(await client.value("evaluate_script", { expression: "rovesMcpEntry" }), {
