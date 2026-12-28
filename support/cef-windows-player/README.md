@@ -1351,10 +1351,10 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   at the same address inside the emulator's `steam_api64.dll`. The smoke therefore accepts that
   exit code after `steam shutdown complete`, and still reports where it happened.
 
-The Steam build uses the windowed view too (since 2026-12-28), and refuses Windows' throttling
+The player always refuses Windows' throttling of its process, in every package and view
 (`SetProcessInformation`, `ProcessPowerThrottling`: execution speed and timer resolution; log
-`throttling-off=true`, false before Windows 11) when it adds `--in-process-gpu`. Without that, a
-game started right after another one was closed often got page frame intervals of P50 15.6 / P95
+`windows throttling-off=true`, false before Windows 11). The Steam build uses the windowed view
+too (since 2026-12-28), and there it matters: without it, with `--in-process-gpu`, a game started right after another one was closed often got page frame intervals of P50 15.6 / P95
 31 ms, the step of Windows' coarse timer: 5 of 6 such runs in the last series on the GTX 1050,
 against 0 of 11 with it (P95 17.7-18.1 ms) and 0 of 3 with the GPU in its own process (17.1 ms).
 `timeBeginPeriod(1)` alone does not help. Chromium has the same call in `base/win/win_util.cc`

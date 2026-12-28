@@ -99,10 +99,10 @@ const SUSPENDED_TICK: Duration = Duration::from_millis(16);
 /// and Chromium version).
 const GRAPHITE_FAST_SHADERS: &str = "SkiaGraphite:dawn_disable_d3d_shader_optimizations/true";
 
-/// Tells Windows not to slow this process down as a background one (EcoQoS, coarse timers), which
-/// it may do to a game started right after another one: with Chromium's GPU code in this process
-/// the page's frames then follow the 15.6 ms timer. Chromium's own GPU process is not affected.
-/// False where Windows does not know these controls (before Windows 11).
+/// Tells Windows not to slow this process down as a background one (EcoQoS, coarse timers), in
+/// every run. It may do so to a game started right after another one: with Chromium's GPU code in
+/// this process (Steam) the page's frames then follow the 15.6 ms timer. Chromium decides for its
+/// own child processes. False where Windows does not know these controls (before Windows 11).
 fn refuse_throttling() -> bool {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -372,6 +372,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         None => None,
     };
 
+    log.line(format_args!(
+        "windows throttling-off={}",
+        refuse_throttling()
+    ));
     let mut config = CefRuntimeConfig::new(cef_path, CefSandboxMode::Sandboxed);
     config.cache_path = Some(options.cache_dir.clone());
     config.command_line_switches.push((
@@ -394,10 +398,7 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         config
             .command_line_switches
             .push(("in-process-gpu".to_owned(), None));
-        log.line(format_args!(
-            "gpu in-process=true reason=steam-overlay throttling-off={}",
-            refuse_throttling()
-        ));
+        log.line(format_args!("gpu in-process=true reason=steam-overlay"));
     }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,

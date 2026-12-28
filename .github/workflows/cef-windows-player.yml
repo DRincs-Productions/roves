@@ -1501,6 +1501,10 @@ jobs:
           if (-not ($lines | Select-String -Pattern 'page frame shown count=1 path=window$' -Quiet)) {
             Write-Output '::error::template package: no page frame in the windowed view'; $failed = $true
           }
+          # Always refused, without Steam too (README "Windowed view"); the runner's Windows knows the control.
+          if (-not ($lines | Select-String -Pattern 'windows throttling-off=true$' -Quiet)) {
+            Write-Output '::error::template package: Windows may throttle the player'; $failed = $true
+          }
           $allowedFail = 'FAIL startup not released within'
           foreach ($hit in @($lines | Select-String -Pattern ' FAIL ' | Where-Object { $released -or $_.Line -notmatch $allowedFail })) {
             Write-Output "::error::unexpected: $($hit.Line)"; $failed = $true
