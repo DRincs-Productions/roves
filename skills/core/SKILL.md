@@ -156,6 +156,11 @@ roves bundle -c dist --icon-png assets/icon.png --icon-ico assets/icon.ico
 roves bundle -c dist -p linux --json
 ```
 
+To try such a build with the real Steam client: Steam up to date and signed in, and Spacewar on
+that account (`steam://install/480`), else Steam stays unavailable in the game. Start the
+executable and press Shift+Tab for the overlay. Never ship `steam_appid.txt` to Steam. Steps:
+https://github.com/DRincs-Productions/roves-wiki/blob/main/content/docs/integrations/steam.mdx
+
 **Linux sandbox**: unzipping keeps execute bits but not root ownership or the setuid bit of
 `chrome-sandbox`. Where unprivileged user namespaces are restricted (Ubuntu 23.10+), players or
 the installer must run `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`,

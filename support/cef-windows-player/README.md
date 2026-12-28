@@ -1026,7 +1026,22 @@ ships that DLL next to `play.exe`.
   must see `is_available` true, `get_app_id` 480, unlock/unlocked/set/stat/store true/3. It
   also checks the delay-load import and the shutdown order. The plain package must answer
   `steam available=false`. None of this is evidence about the real Steam client, the overlay,
-  ownership or Steam Cloud: the real-Steam smoke stays manual.
+  ownership or Steam Cloud: the real-Steam smoke stays manual (next item).
+- **Steam overlay with the real client** (by hand, Windows; first done on 2026-12-28):
+  1. Steam up to date, running and signed in, its overlay on. An old client fails with
+     `steam unavailable reason=FailedGeneric` (`No SteamClient023`: the client lacks the interface
+     of the SDK we ship); exit Steam fully and start it again so that it updates.
+  2. The account needs Spacewar (App ID 480): Win+R, `steam://install/480`, then it is in the
+     Library; it need not be started. Without it the client answers `ConnectToGlobalUser failed`,
+     the same `FailedGeneric` in our log.
+  3. Extract `roves_shell_windows_steam.zip`, copy `steam-overlay-fixture/game` into it as `game`
+     and write `480` in a `steam_appid.txt` next to `play.exe`.
+  4. `pip install pillow psutil`, then, once per view and without touching mouse and keyboard:
+     `python steam-overlay-fixture/real_client.py <package> <out> offscreen` (and `window`). It
+     opens and closes the overlay with Shift+Tab, requires the page to be covered and then back,
+     and exit code 0. It stops if another window covers the game. The captures in `<out>` show the
+     account's name and friends: do not publish them.
+  5. For frame regularity wait about 20 s after launch: Defender scans the new package meanwhile.
 - **Steam playable package:** `packaging/steam_package.ps1` derives it from the plain package
   (same `play.exe`, CEF runtime, `game\`, icons) with the Steam `play.dll` and the
   redistributable `steam_api64.dll`, after checking that every other file of the Steam bundle
@@ -1327,14 +1342,20 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   nothing changes. CI opens an overlay with Shift+Tab over both views
   (`steam-overlay-fixture/smoke.py`, GSE emulator): it covers the page, and without the switch it
   does not. Valve's own overlay module, loaded in CI without an account, runs with the player
-  without crashes; the real overlay's drawing has not been seen.
+  without crashes. The real client's overlay (2026-12-28, v0.10.3, GTX 1050) opens and closes in
+  both views; keys and clicks on it do not reach the page, later ones do, and the player exits
+  with 0 each time (the crash below is the emulator's only).
   The emulator's overlay often crashes the process at exit once it was opened (`0xC0000005`,
   seen off-screen on WARP). Repeated CI runs with Steam shut down before the player's device (the
   player's order), after it and never crashed 2 of 4, 4 of 4 and 2 of 2 times, the last two always
   at the same address inside the emulator's `steam_api64.dll`. The smoke therefore accepts that
   exit code after `steam shutdown complete`, and still reports where it happened.
 
-The Steam build stays off-screen until the overlay of a real Steam client was seen over this view.
+The Steam build stays off-screen: with Steam connected, thus `--in-process-gpu`, the windowed view
+often loses its frame regularity on the same PC. In 3 of 5 runs after Defender's scan the page's
+frame intervals were P50 15.6 / P95 31 ms, with 136-159 of about 900 over 25 ms; the other two had
+0 and 16. That is the step of Windows' coarse timer. Off-screen with Steam: P95 17-20 ms. Windowed
+without Steam: P95 17.1 ms. Whether the in-process GPU or Steam itself causes it is not known.
 A standard package that a player adds to Steam as a "non-Steam game" has no Steam support of its
 own: start it with `--roves-view=offscreen` if the overlay does not appear.
 
