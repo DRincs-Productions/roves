@@ -120,3 +120,14 @@ Linux restano fuori schermo (README del player, "Windowed view"). Riferimento Ch
 (CEF 154): `ui/views/win/hwnd_message_handler.cc`, `SizeConstraintsChanged` mette
 `WS_THICKFRAME` anche alla finestra figlia e `OnGetMinMaxInfo` lascia il massimo di Windows, cioè
 la dimensione del desktop; welding toglie lo stile, così la pagina copre anche una finestra più grande.
+
+### Released v0.10.3 packages on a GTX 1050 (2026-12-28)
+
+The published Windows zips, 1280x720 at 60 Hz, light WebGL scene, 44 s sample, one run each, page
+`requestAnimationFrame` intervals: direct view P95 17.2 / P99 17.5 ms, 2 intervals over 25 ms;
+`--roves-view=offscreen` P95 19.6 / P99 22.1 ms, 5 over 25 ms. The MCP fixture smoke passes there.
+
+Other runs of the same freshly extracted packages showed single gaps of 0.25-1.8 s early in the
+sample. Microsoft Defender was using nearly the whole CPU for about 10 s after launch, in both
+views, and a control process unrelated to the player stalled for up to 1.5 s in the same seconds.
+Before blaming the player for a long gap near startup, run such a control process beside it.
