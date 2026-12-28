@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import ImageGrab
 
 VIEWS = {
-    "offscreen": [],
+    "offscreen": ["--roves-view=offscreen"],
     # The runner has no GPU: a Direct3D 11 swap chain on WARP instead of software compositing.
     "window": ["--roves-view=window", "--ignore-gpu-blocklist", "--use-angle=d3d11-warp"],
 }

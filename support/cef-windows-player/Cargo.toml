@@ -113,4 +113,9 @@ ab_glyph = "0.2.32"
 [target.'cfg(windows)'.dependencies]
 # Already in the graph (0.61.2): `MapVirtualKeyW` gives the layout-aware virtual key of a
 # winit scancode for CEF's `windows_key_code` (game-mode keyboard input).
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+# `SetProcessInformation` keeps Windows from throttling the player with the GPU in-process.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+] }

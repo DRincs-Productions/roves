@@ -99,6 +99,33 @@ const SUSPENDED_TICK: Duration = Duration::from_millis(16);
 /// and Chromium version).
 const GRAPHITE_FAST_SHADERS: &str = "SkiaGraphite:dawn_disable_d3d_shader_optimizations/true";
 
+/// Tells Windows not to slow this process down as a background one (EcoQoS, coarse timers), which
+/// it may do to a game started right after another one: with Chromium's GPU code in this process
+/// the page's frames then follow the 15.6 ms timer. Chromium's own GPU process is not affected.
+/// False where Windows does not know these controls (before Windows 11).
+fn refuse_throttling() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+    };
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    // SAFETY: the structure and size Windows documents for this information class.
+    unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            size_of_val(&state) as u32,
+        ) != 0
+    }
+}
+
 /// Entry of the browser process and of every CEF subprocess (via bootstrap.exe).
 ///
 /// # Safety
@@ -367,7 +394,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         config
             .command_line_switches
             .push(("in-process-gpu".to_owned(), None));
-        log.line(format_args!("gpu in-process=true reason=steam-overlay"));
+        log.line(format_args!(
+            "gpu in-process=true reason=steam-overlay throttling-off={}",
+            refuse_throttling()
+        ));
     }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,
@@ -682,8 +712,8 @@ struct Options {
     /// display's refresh, or on CEF's own timer (for comparisons).
     display_clock: bool,
     /// `--roves-view=window|offscreen`: Chromium presents into its own child window (games
-    /// only, their default), or the player composes its off-screen frames (default of the
-    /// Steam build and the fixture). README "Windowed view".
+    /// only, their default), or the player composes its off-screen frames (the fixture).
+    /// README "Windowed view".
     windowed: bool,
     /// `--roves-warmup-ms` (default 10000).
     warmup: Duration,
@@ -1123,8 +1153,7 @@ impl Options {
             },
             None => {},
         }
-        // Off-screen in the Steam build until the real overlay was seen over Chromium's window.
-        options.windowed = view.unwrap_or(options.game.is_some() && !cfg!(feature = "steam"));
+        options.windowed = view.unwrap_or(options.game.is_some());
         if options.windowed && options.game.is_none() {
             return Err("--roves-view=window needs a game (its frames cannot be read back)".into());
         }

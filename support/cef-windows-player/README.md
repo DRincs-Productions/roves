@@ -1315,7 +1315,7 @@ The player has two ways to show the page, chosen with `--roves-view=window|offsc
 
 | | `window` | `offscreen` |
 |---|---|---|
-| Default for | Windows standard and MCP packages | Steam packages, macOS, Linux, the fixture |
+| Default for | Windows packages | macOS, Linux, the fixture |
 
 Off-screen, Chromium captures each frame, welding copies it and wgpu draws and presents it. In the
 windowed view (game mode only) Chromium presents by itself into a child window that covers the player's client area, as in any
@@ -1351,19 +1351,23 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   at the same address inside the emulator's `steam_api64.dll`. The smoke therefore accepts that
   exit code after `steam shutdown complete`, and still reports where it happened.
 
-The Steam build stays off-screen: with Steam connected, thus `--in-process-gpu`, the windowed view
-often loses its frame regularity on the same PC. In 3 of 5 runs after Defender's scan the page's
-frame intervals were P50 15.6 / P95 31 ms, with 136-159 of about 900 over 25 ms; the other two had
-0 and 16. That is the step of Windows' coarse timer. Off-screen with Steam: P95 17-20 ms. Windowed
-without Steam: P95 17.1 ms. Whether the in-process GPU or Steam itself causes it is not known.
+The Steam build uses the windowed view too (since 2026-12-28), and refuses Windows' throttling
+(`SetProcessInformation`, `ProcessPowerThrottling`: execution speed and timer resolution; log
+`throttling-off=true`, false before Windows 11) when it adds `--in-process-gpu`. Without that, a
+game started right after another one was closed often got page frame intervals of P50 15.6 / P95
+31 ms, the step of Windows' coarse timer: 5 of 6 such runs in the last series on the GTX 1050,
+against 0 of 11 with it (P95 17.7-18.1 ms) and 0 of 3 with the GPU in its own process (17.1 ms).
+`timeBeginPeriod(1)` alone does not help. Chromium has the same call in `base/win/win_util.cc`
+(`SetProcessTimerThrottleState`). The price of `--in-process-gpu`: a crash in the GPU code ends the
+game instead of restarting Chromium's GPU process.
 A standard package that a player adds to Steam as a "non-Steam game" has no Steam support of its
 own: start it with `--roves-view=offscreen` if the overlay does not appear.
 
 Not tested: several monitors with different scale or refresh rate, because the hidden window may
-count as being on the neighbouring one until it is shown. CI: the standard and MCP packages run
+count as being on the neighbouring one until it is shown. CI: the packages run
 windowed in every step (the MCP smoke also requires a page as large as the window, which is
-larger than the runner's desktop); the off-screen MCP smoke, the fixture and the Steam package
-cover the other path.
+larger than the runner's desktop); the off-screen MCP and overlay smokes and the fixture cover
+the other path.
 
 ## Software paint (WARP and PCs without a GPU; implemented 2026-11-25, not yet run in CI)
 

@@ -21,7 +21,7 @@ page is broken or busy.
 | `input_ready` | Whether `click`/`press_key`/`type_text` are accepted yet. |
 | `page_capability` | `registered` when the page received `window.__ROVES_MCP__` (`isMcpEnabled()`). |
 | `window` | Size in points and pixels, display `scale`, `suspended` (minimized). |
-| `view` | Windows: `window` (Chromium presents by itself, the default) or `offscreen` (the Steam package, or `--roves-view=offscreen`). |
+| `view` | Windows: `window` (Chromium presents by itself, the default) or `offscreen` (`--roves-view=offscreen`, and the Steam package before v0.10.4). |
 | `frames` | Frames imported (and presented on Windows). Not growing: nothing is being drawn. With `view: window` they count the startup only and stay still while the game runs: use `watch` instead. |
 | `input` | Forwarded, rejected and discarded input events. |
 | `console.recent` | The last 50 console lines with level, source and line. Read errors first. |

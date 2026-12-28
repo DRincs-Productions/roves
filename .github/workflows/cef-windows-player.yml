@@ -2051,7 +2051,7 @@ jobs:
           "dir=$(Join-Path $out 'visual-novel-template-roves-cef-steam')" >> $env:GITHUB_OUTPUT
       # The Steam package launched directly with no Steam client on the runner (as on macOS):
       # Steam missing is never fatal, the log reports `steam unavailable` and the game plays and
-      # ends like the plain package's isolated run (software frame on WARP, release, exit 0).
+      # ends like the plain package's isolated run (Chromium's own window, release, exit 0).
       - name: run the Steam package without Steam (never fatal, WARP)
         if: (success() || failure()) && steps.steam_package.outcome == 'success'
         shell: pwsh
@@ -2084,7 +2084,7 @@ jobs:
             for ($j = $last + 1; $j -lt $lines.Count; $j++) { if ($lines[$j] -match $pattern) { $at = $j; break } }
             if ($at -lt 0) { Write-Output "::error::Steam package run: missing or out of order: $pattern"; $failed = $true } else { $last = $at }
           }
-          foreach ($pattern in @('steam unavailable reason=.+$', 'import frame=\d+ .* path=cpu-paint-upload evidence=software$')) {
+          foreach ($pattern in @('steam unavailable reason=.+$', 'page frame shown count=1 path=window$')) {
             if (-not ($lines | Select-String -Pattern $pattern -Quiet)) { Write-Output "::error::Steam package run: missing $pattern"; $failed = $true }
           }
           foreach ($bad in @(' FAIL ', 'steam initialized', 'steam shutdown complete', '^roves-cef-win mcp ')) {
