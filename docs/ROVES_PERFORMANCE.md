@@ -96,6 +96,45 @@ prototipo; due giri alternati, un valore per giro.
 - Limiti: due giri, una sola GPU, 60 Hz. Con Steam attivo il player aggiunge `--in-process-gpu`
   (serve all'overlay): misurato solo sul prototipo, nella tabella sopra.
 
+## CEF con PGO (29 dicembre 2026)
+
+Player pubblicato v0.10.4 (vista diretta), cambiando solo i file del CEF:
+`roves-package-chrome-windows-45` contro `roves-package-pgo-windows-48` (profili PGO di Chrome,
+`chrome_pgo_phase=2`, senza ThinLTO). GTX 1050, 60 Hz, 1280x720, cache già calda, giri alternati,
+campioni dopo 22 s. Il pacchetto PGO contiene anche le modifiche Chromium roves.18-20, estranee a
+queste scene.
+
+Scena a lavoro fisso (mediana di 15 ripetizioni per giro, ms, più basso è meglio; minimo-massimo
+dei giri 2-4):
+
+| Fase | Senza PGO | Con PGO |
+|---|---|---|
+| Creazione e layout di elementi della pagina | 89,6-93,4 | 70,9-73,7 |
+| JSON | 19,9-20,7 | 16,8-17,6 |
+| Testo ed espressioni regolari | 29,0-29,5 | 25,4-26,6 |
+| Map, ordinamento, stringhe | 146,8-147,8 | 139,5-141,8 |
+| Oggetti e garbage collector | 35,0-37,6 | 33,1-36,1 |
+| Calcolo numerico | 21,5-22,7 | 21,4-21,5 |
+| 60.000 chiamate WebGL | 20,2-20,7 | 21,6-21,8 |
+| Media geometrica | 38,1-39,3 | 35,5-36,0 |
+
+Il primo giro senza PGO è escluso: tutte le fasi erano più lente, anche il calcolo numerico
+(media 47,4; il primo con PGO 36,1).
+
+| Scena WebGL leggera, tre giri | Senza PGO | Con PGO |
+|---|---|---|
+| Intervalli `requestAnimationFrame`, P95 / P99 | 17,1 / 17,2-17,4 ms | 17,1 / 17,3 ms |
+| Intervalli oltre 25 ms | 0 | 0 |
+| CPU totale (di un core) | 39-54% | 40-50% |
+| RAM privata, tutti i processi | 202-207 MB | 200-205 MB |
+
+- `libcef.dll`: da 321,5 a 300,6 MB.
+- Guadagno nel codice C++ di Chromium: pagina circa -20%, JSON -14%, testo -10%. Il JavaScript
+  compilato dal JIT non cambia. Le chiamate WebGL costano circa il 6% in più (1 ms ogni 60.000).
+- A gioco leggero non cambia nulla di misurabile: CPU, RAM e fluidità restano nella variabilità.
+- Adottato nella CI del player Windows (`ROVES_CEF_PACKAGE_TAG`). macOS e Linux restano senza PGO.
+- Limiti: un solo PC, intervalli letti dalla pagina e non da PresentMon, avvio non misurato.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,
