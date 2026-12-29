@@ -1,14 +1,10 @@
 //! Graphite paint descriptions for the Roves CEF build (README "First-use GPU stalls"):
 //! the JSON file `--roves-precompile-paints` reads in the GPU process, which hands every case
-//! to Skia's `Precompile` before the game draws. The file is a base set of the UI primitives
-//! Chromium draws for any page (`paints-base.json`, from the labels of the pipelines recorded
-//! on a first open of the visual-novel-template settings dialog) plus cases for the game's own
-//! CSS effects, which roves-cli writes to `game/roves-effects.json`. std and serde_json only.
+//! to Skia's `Precompile` before the game draws. The cases are the game's own CSS effects,
+//! which roves-cli writes to `game/roves-effects.json`. std and serde_json only.
 
 use serde_json::{Map, Value, json};
 
-/// The base cases, every launch.
-const BASE: &str = include_str!("paints-base.json");
 /// `game/roves-effects.json`, written by roves-cli.
 pub(crate) const EFFECTS_FILE: &str = "roves-effects.json";
 /// Render passes of the effect cases: single-sampled BGRA and RGBA tiles and the MSAA tiles
@@ -115,53 +111,44 @@ fn effect_cases(effect: &Map<String, Value>) -> Vec<Value> {
     cases
 }
 
-/// The paints file for a game: the base cases, then one case per distinct CSS effect case
-/// from `effects` (the text of `roves-effects.json`; unreadable or absent: base only).
-pub(crate) fn paints(effects: Option<&str>) -> (String, usize) {
-    let mut root: Value = serde_json::from_str(BASE).expect("paints-base.json is valid JSON");
-    let base = root["cases"].as_array().map_or(0, Vec::len);
-    let game: Vec<Value> = effects
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|file| file.get("effects").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
-        .iter()
+/// The paints file for a game and its number of cases: one per distinct CSS effect case from
+/// `effects` (the text of `roves-effects.json`; none when it is unreadable).
+pub(crate) fn paints(effects: &str) -> (String, usize) {
+    let file: Value = serde_json::from_str(effects).unwrap_or_default();
+    let mut cases: Vec<Value> = Vec::new();
+    for case in file["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_object)
         .flat_map(effect_cases)
-        .collect();
-    let cases = root["cases"]
-        .as_array_mut()
-        .expect("paints-base.json has cases");
-    let mut added = 0;
-    for candidate in game {
-        if !cases.contains(&candidate) {
-            cases.push(candidate);
-            added += 1;
+    {
+        if !cases.contains(&case) {
+            cases.push(case);
         }
     }
-    (root.to_string(), added)
+    let count = cases.len();
+    (json!({ "format": 1, "cases": cases }).to_string(), count)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn parsed(effects: Option<&str>) -> (Vec<Value>, usize) {
-        let (text, added) = paints(effects);
+    fn parsed(effects: &str) -> Vec<Value> {
+        let (text, count) = paints(effects);
         let root: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(root["format"], 1);
-        (root["cases"].as_array().unwrap().clone(), added)
+        let cases = root["cases"].as_array().unwrap().clone();
+        assert_eq!(cases.len(), count);
+        cases
     }
 
     #[test]
-    fn base_only_without_effects() {
-        let (base, added) = parsed(None);
-        assert_eq!(added, 0);
-        assert!(!base.is_empty());
-        assert_eq!(parsed(Some("not json")).0, base);
-        assert_eq!(
-            parsed(Some(r#"{"format":1,"root":{},"effects":[]}"#)).0,
-            base
-        );
+    fn no_cases_without_effects() {
+        assert!(parsed("not json").is_empty());
+        assert!(parsed(r#"{"format":1,"root":{}}"#).is_empty());
+        assert!(parsed(r#"{"format":1,"root":{},"effects":[]}"#).is_empty());
     }
 
     #[test]
@@ -178,9 +165,7 @@ mod tests {
             {"mask-image":"linear-gradient(black, transparent)"},
             {"opacity":"0.5"}
         ]}"#;
-        let (cases, added) = parsed(Some(effects));
-        let base = parsed(None).0.len();
-        assert_eq!(cases.len(), base + added);
+        let cases = parsed(effects);
         let has = |key: &str, value: &str| cases.iter().any(|c| c[key] == value);
         assert!(has("image_filter", "blur"));
         assert!(has("mask_filter", "blur"));

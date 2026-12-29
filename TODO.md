@@ -163,6 +163,8 @@ si chiude con evidenza pertinente al comportamento finale, poi va rimosso da que
 
 ## Player CEF: punti aperti
 
+- [ ] **Uso delle risorse, seguito del 2026-12-29:** (1) provare `force_high_performance_gpu` su un portatile con due GPU, con e senza Steam (con Steam serve il CEF con Chromium roves.18); (2) misurare il pacchetto CEF con PGO (`roves/package-pgo` nel fork CEF) contro `roves-package-chrome-windows-45`: CPU, P95/P99, RAM, dimensione, anche su una scena pesante in JavaScript; valutare ThinLTO solo dopo; (3) avvio di CEF senza Chrome (`roves/content-bootstrap`): pacchetto, prova nel player, poi permessi, preferenze, macOS e Linux; (4) H.264/AAC: decisione dell'utente su licenze e brevetti; (5) alla prossima release aggiornare wiki (scelta della GPU, costo di `--precompile-effects`) e README di roves-cli (i tempi citati erano quelli delle voci di base, tolte).
+
 Il player è pubblicato nelle release v0.9.0 e v0.9.1 sui tre sistemi (standard, Steam, MCP).
 Dettagli nei README di `support/cef-windows-player`, `support/cef-macos-gate`,
 `support/cef-linux-gate`; prestazioni nel [backlog prestazioni](docs/ROVES_PERFORMANCE.md).

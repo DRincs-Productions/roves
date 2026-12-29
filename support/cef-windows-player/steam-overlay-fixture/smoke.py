@@ -87,6 +87,11 @@ def check(package, out, view, arguments):
     # Steam shut down before the player's device, after it or never (README "Windowed view"). Only
     # that is accepted: an access violation after the player shut Steam down.
     emulator_crash = exit_code == 0xC0000005 and "steam shutdown complete" in log.read_text("utf8", "replace")
+    # Chromium's GPU code runs in the player only in the windowed view (README "Windowed view").
+    raised = "priority-raised=true" in log.read_text("utf8", "replace")
+    if raised != (view == "window"):
+        report(False, f"{view}: priority-raised={raised}")
+        return False
     ok = before > 0.95 and after < 0.05 and (exit_code == 0 or emulator_crash)
     report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}"
            + ("" if exit_code == 0 else crash(log)))

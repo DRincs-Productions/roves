@@ -126,6 +126,25 @@ fn refuse_throttling() -> bool {
     }
 }
 
+/// Chromium's workaround switch that puts all its drawing (page, WebGL, WebGPU) on the fastest
+/// GPU of a computer that has several; with a single GPU, integrated or not, it does nothing
+/// (`SetupGLDisplayManagerEGL`, `gpu/ipc/service/gpu_init.cc`). By default Chromium stays on the
+/// GPU Windows lists first, on laptops often the integrated one, and ignores WebGL's
+/// `powerPreference` (`kEGLDualGPURendering` is off on Windows). This spelling, and not
+/// `--force-high-performance-gpu`, also works with `--in-process-gpu`. Chromium's
+/// `--force_low_power_gpu` on the player's command line wins over it.
+const FASTEST_GPU: &str = "force_high_performance_gpu";
+
+/// Gives this process the priority class Chromium gives its GPU process
+/// (`content/gpu/gpu_main.cc`), for when the GPU code runs here: `--in-process-gpu` skips it.
+fn raise_priority() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+    };
+    // SAFETY: the pseudo handle of this process is always valid.
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) != 0 }
+}
+
 /// Entry of the browser process and of every CEF subprocess (via bootstrap.exe).
 ///
 /// # Safety
@@ -386,6 +405,9 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         precompile_paints(&log, &options.cache_dir, &game.dir, &mut config);
     }
     if options.game.is_some() {
+        config
+            .command_line_switches
+            .push((FASTEST_GPU.to_owned(), None));
         for (name, value) in crate::game_rules::single_document_switches() {
             config
                 .command_line_switches
@@ -398,7 +420,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         config
             .command_line_switches
             .push(("in-process-gpu".to_owned(), None));
-        log.line(format_args!("gpu in-process=true reason=steam-overlay"));
+        log.line(format_args!(
+            "gpu in-process=true reason=steam-overlay priority-raised={}",
+            raise_priority()
+        ));
     }
     let runtime = match context.initialize(config) {
         Ok(runtime) => runtime,
@@ -677,7 +702,13 @@ fn precompile_paints(
         log.line(format_args!("precompile paints effects-file=false"));
         return;
     };
-    let (text, effect_cases) = crate::paints::paints(Some(effects.as_str()));
+    let (text, effect_cases) = crate::paints::paints(&effects);
+    if effect_cases == 0 {
+        log.line(format_args!(
+            "precompile paints effects-file=true effect-cases=0"
+        ));
+        return;
+    }
     let path = cache_dir.join("roves-paints.json");
     let written = std::fs::create_dir_all(cache_dir).and_then(|()| std::fs::write(&path, text));
     log.line(format_args!(

@@ -836,6 +836,27 @@ document after a full navigation, which the player blocks). The game's routes (H
 reports it unsupported. **To measure:** process count and RAM of a running game before and
 after (expected: one renderer process fewer), and startup time (the startup timeline).
 
+### Which GPU draws the game
+
+Any GPU Chromium supports will do, integrated ones included. On a computer with several, the
+player asks for the fastest: its own wgpu adapter is `HighPerformance`, and since 2026-12-29 game
+mode passes Chromium's workaround switch `force_high_performance_gpu` (`FASTEST_GPU` in
+`app.rs`), which matters in the windowed view, where Chromium draws. Chromium (CEF 154)
+otherwise stays on the adapter Windows lists first, on laptops often the integrated one, and on
+Windows a page cannot ask for the other (`kEGLDualGPURendering` is off, so WebGL's
+`powerPreference` changes nothing). With one GPU the switch does nothing (GTX 1050: same start,
+page and exit in two alternated pairs of runs). `--force_low_power_gpu` on the player's
+command line wins over it. With Steam (`--in-process-gpu`) it needs the Roves CEF from Chromium
+tag roves.18 (`ROVES_CHANGES.md`, change 19). macOS arm64 has one GPU; Linux is unchanged.
+**Not tested:** a computer with two GPUs.
+
+### Video formats
+
+`<video>`, `<audio>` and video textures play what the CEF build decodes: VP8, VP9 and AV1 with
+Opus, Vorbis, FLAC, MP3 or PCM, in WebM or MP4. **H.264, HEVC and AAC do not play** (media error 4):
+`proprietary_codecs` is off, as in the official CEF downloads. Checked 2026-12-29 with 2-second
+clips on a GTX 1050: H.264+AAC MP4 fails, VP9+Opus WebM and AV1+Opus MP4 play.
+
 ## Host API (`/__roves/`, implemented 2026-11-25, not yet run in CI)
 
 Games call the player through `@drincs/roves-api` (`core`, `saves`, `steam`). The Servo shell served
@@ -1338,7 +1359,9 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
 
 - Steam overlay: it draws in the swap chains of the game's process, and here the page's one is
   Chromium's. With Steam running the player therefore adds `--in-process-gpu` (`gpu
-  in-process=true`), which moves Chromium's GPU code out of its sandboxed process; without Steam
+  in-process=true reason=steam-overlay priority-raised=true`), which moves Chromium's GPU code out
+  of its sandboxed process. The player then takes the priority class Chromium gives that process
+  (`ABOVE_NORMAL_PRIORITY_CLASS`, `content/gpu/gpu_main.cc`, skipped in process); without Steam
   nothing changes. CI opens an overlay with Shift+Tab over both views
   (`steam-overlay-fixture/smoke.py`, GSE emulator): it covers the page, and without the switch it
   does not. Valve's own overlay module, loaded in CI without an account, runs with the player
@@ -1489,14 +1512,12 @@ descriptions instead:
   `--precompile-effects`, roves-action `precompile-effects`, Packmaster's "Precompiled
   effects" switch, all off by default; user decision 2026-12-10, after the measurements
   below), the player writes `roves-paints.json` to the CEF cache directory at every launch
-  and passes it (`precompile_paints` in `app.rs`, cases in `paints.rs`): the base cases
-  of `src/paints-base.json` (the UI primitives of the 36 pipeline labels recorded on the
-  first open of the visual-novel-template settings dialog: solid and image paints, text,
-  rounded rects, quads, tessellated paths, with and without analytic clip, in BGRA, RGBA and
-  4x MSAA tiles) plus one case per distinct CSS effect of `game/roves-effects.json` (blurs,
-  shadows, gradients, masks, blend modes, clip paths). Log line: `precompile paints
-  effects-file=true effect-cases=<n> written=<bool>`, or `precompile paints effects-file=false`
-  when the game has no such file (nothing precompiled).
+  and passes it (`precompile_paints` in `app.rs`, cases in `paints.rs`): one case per distinct
+  CSS effect of `game/roves-effects.json` (blurs, shadows, gradients, masks, blend modes, clip
+  paths). Log line: `precompile paints effects-file=true effect-cases=<n> written=<bool>`
+  (without `written` when the file has no such effect: nothing is passed), or `precompile paints
+  effects-file=false` when the game has no such file. Until 2026-12-29 four base cases for
+  generic UI primitives were added to the game's; removed because of the measurement below.
 - `--roves-precompile-paints=<file>` given on the player's command line replaces that file,
   to tune the cases without rebuilding the player.
 
@@ -1506,7 +1527,7 @@ run, same NVIDIA PC): with the cause 1 fix the original `enter` animation runs o
 at the first open, 7-8 frames in its 100 ms, largest gap 24-33 ms, **with or without** the
 paint cases. The base set takes 2.4 s cold (0.6 s with a warm cache) on GPU-process background
 tasks, about 5 s of CPU time and 2-11 MB of GPU-process memory; on this screen it gave no
-measurable gain. The GPU driver's own shader cache was warm in these runs.
+measurable gain, so the player no longer adds it. The GPU driver's own shader cache was warm in these runs.
 
 ## Custom startup screen (`--splash`, implemented 2026-12-18)
 
