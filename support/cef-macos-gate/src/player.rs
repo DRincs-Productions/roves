@@ -48,6 +48,7 @@ use crate::{
     },
     page_frame::View,
     session::{Frames, Session},
+    window_state::WindowState,
 };
 
 /// Console lines printed before only counting them.
@@ -69,6 +70,7 @@ const CONSOLE_MESSAGE_MAX: usize = 300;
 pub(crate) fn drive(
     runtime: &CefRuntime,
     window: &mut sdl3::video::Window,
+    window_state: &mut WindowState,
     events: &mut sdl3::EventPump,
     sdl_events: &sdl3::EventSubsystem,
     mouse: &sdl3::mouse::MouseUtil,
@@ -190,6 +192,9 @@ pub(crate) fn drive(
     while close_source.is_none() && !failed {
         let _pool = AutoreleasePool::push();
         for event in events.poll_iter() {
+            if matches!(event, Event::Window { .. }) {
+                window_state.update(window);
+            }
             match event {
                 Event::Quit { .. } => close_source = close_source.or(Some("quit")),
                 Event::Window {
@@ -268,6 +273,12 @@ pub(crate) fn drive(
                     } else if loaded_at.is_none() {
                         loaded_at = Some(Instant::now());
                         session.loaded();
+                        if window_state.fullscreen() {
+                            println!(
+                                "gate: {}",
+                                crate::window_state::enter_page_fullscreen(&mut producer)
+                            );
+                        }
                         println!(
                             "gate: game loaded elapsed_ms={}",
                             started.elapsed().as_millis()
@@ -300,6 +311,10 @@ pub(crate) fn drive(
                         failed = true;
                     }
                 },
+                NavigationEvent::FullscreenChanged { fullscreen } => println!(
+                    "gate: {}",
+                    crate::window_state::page_fullscreen(window, fullscreen)
+                ),
                 NavigationEvent::TitleChanged { title } => {
                     println!("gate: title {title:?}");
                     if session.game_document() {
@@ -608,6 +623,9 @@ pub(crate) fn drive(
     }
     // Taken while the browser is alive, so the helper processes are still running.
     let sandboxed = renderer_sandboxed();
+    if let Some(line) = window_state.save() {
+        println!("gate: {line}");
+    }
     let code = if failed || !sandboxed {
         1
     } else if no_frame {

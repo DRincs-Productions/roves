@@ -234,6 +234,11 @@ A game packaged with `--splash` replaces the content with its native mode (`Look
 background colour, optional PNG and bar) and hands off to the page's overlay with the Windows
 rules (`CustomSplash`, Windows README section "Custom startup screen").
 
+## Window size and full screen
+
+Shared `window_state.rs`: Windows player README, section "Window size and full screen". On Wayland
+the position is always the compositor's.
+
 ## Windowed view
 
 `--roves-view=window` (packaged game, off by default): Chromium presents into its own window over

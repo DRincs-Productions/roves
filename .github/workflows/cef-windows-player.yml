@@ -1673,6 +1673,25 @@ jobs:
               $hit = Find-Line $run $pattern
               if ($hit) { Write-Output "::error::$name persistent launch: unexpected $($hit.Line)"; $failed = $true }
             }
+            # The window: the first launch stores it; the second one finds it in full screen and
+            # must have that size from the startup screen on.
+            if ($name -eq 'first') {
+              $windowFile = Join-Path (Find-Line $run 'player profile root=(.+) lock=acquired').Matches.Groups[1].Value 'window.json'
+              $expected = @('window state source=default$', 'window state stored .*"fullscreen":false')
+              if (-not (Test-Path -LiteralPath $windowFile)) { Write-Output '::error::no window.json after the first launch'; $failed = $true }
+              Set-Content -LiteralPath $windowFile -NoNewline -Value '{"normal":{"x":60,"y":70,"width":800,"height":500},"maximized":false,"fullscreen":true}'
+            } else {
+              Add-Type -AssemblyName System.Windows.Forms
+              $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $expected = @('window state source=stored size=800x500 position=60,70 maximized=false fullscreen=true$',
+                "startup screen shown size=$($screen.Width)x$($screen.Height) ",
+                'window state stored (?=.*"fullscreen":true)(?=.*"width":800)')
+              $page = Find-Line $run 'page fullscreen=true'
+              Write-Output "::notice::page back in full screen: $([bool]$page)"
+            }
+            foreach ($pattern in $expected) {
+              if (-not (Find-Line $run $pattern)) { Write-Output "::error::$name persistent launch: missing $pattern"; $failed = $true }
+            }
           }
           $root = (Find-Line $runs[0] 'player profile root=(.+) lock=acquired').Matches.Groups[1].Value
           $originPattern = 'game loopback origin=(http://127\.0\.0\.1:(\d+)) '

@@ -34,6 +34,7 @@ use crate::splash::{
 };
 use crate::stall::{Marks, Poll, Ring, Step};
 use crate::timings::{Stage, Timings};
+use crate::window_state::{WindowState, enter_page_fullscreen, page_fullscreen};
 use base64::Engine as _;
 use dpi::PhysicalSize;
 use sdl3::{
@@ -485,6 +486,7 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
         log: log.clone(),
         runtime: Some(runtime),
         state: None,
+        window_state: WindowState::default(),
         phase,
         server,
         game_loaded_at: None,
@@ -1360,6 +1362,8 @@ struct Probe {
     /// Game mode: the game's custom startup screen (README "Custom startup screen"); it
     /// decides when the native screen gives way, instead of the gate and the preparation.
     custom_splash: Option<CustomSplash>,
+    /// Size, position and full screen, kept across launches.
+    window_state: WindowState,
     /// Game mode with `Options::mcp` only: the local MCP bridge, dropped (session record
     /// removed) when the run starts closing.
     mcp: Option<crate::mcp::Bridge>,
@@ -1630,15 +1634,19 @@ impl Probe {
 
     fn start(&mut self, video: &VideoSubsystem) -> Result<State, String> {
         let game = self.options.game.is_some();
-        let mut builder = video.window(
-            if game {
-                "Roves"
-            } else {
-                "Roves CEF + SDL3 probe"
-            },
-            INITIAL_SIZE.width,
-            INITIAL_SIZE.height,
+        let title = if game {
+            "Roves"
+        } else {
+            "Roves CEF + SDL3 probe"
+        };
+        let (window_state, mut builder, line) = WindowState::restore(
+            self.options.player_profile.as_deref(),
+            video,
+            title,
+            INITIAL_SIZE.into(),
         );
+        self.window_state = window_state;
+        self.log.line(format_args!("{line}"));
         builder.high_pixel_density();
         if !self.options.sustained {
             builder.resizable();
@@ -1780,6 +1788,13 @@ impl Probe {
                 )
             })
             .ok_or_else(|| format!("no 8-bit unorm surface format in {:?}", caps.formats))?;
+        // Shown just before its first frame. SDL applies a restored maximized or full-screen
+        // state only now, and the startup screen must have that size.
+        let visible = game.then(|| {
+            let shown = window.show();
+            window.sync();
+            shown
+        });
         let size = pixel_size(&window);
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1819,7 +1834,6 @@ impl Probe {
         // browser is even created.
         let mut composed_target = None;
         if let Some(splash) = splash.as_ref() {
-            let visible = window.show();
             let shown = composed_target_of(
                 &host,
                 &mut composed_target,
@@ -1837,8 +1851,10 @@ impl Probe {
                 output.present();
             }
             self.log.line(format_args!(
-                "startup screen shown size={}x{} window-shown={visible} presented={presented}",
-                surface_config.width, surface_config.height
+                "startup screen shown size={}x{} window-shown={} presented={presented}",
+                surface_config.width,
+                surface_config.height,
+                visible.unwrap_or_default()
             ));
         }
         let runtime = self.runtime.take().ok_or("CEF runtime already consumed")?;
@@ -2855,6 +2871,10 @@ impl Probe {
                             s.load_ended = true;
                             self.game_loaded_at = Some(Instant::now());
                             startup_line(&self.log, &mut self.startup, Milestone::LoadEnd);
+                            if self.window_state.fullscreen() {
+                                let line = enter_page_fullscreen(&mut s.producer);
+                                self.log.line(format_args!("{line}"));
+                            }
                             // A frame painted after load-end releases the startup screen.
                             // welding's resize re-sends the current size with an invalidate
                             // (`was_resized` + `Invalidate(PET_VIEW)`), so a page that is
@@ -2978,6 +2998,10 @@ impl Probe {
                             }
                             wheel_actions.push(wheel.marker(marker));
                         }
+                    },
+                    NavigationEvent::FullscreenChanged { fullscreen } if origin.is_some() => {
+                        let line = page_fullscreen(&mut s.window, *fullscreen);
+                        self.log.line(format_args!("{line}"));
                     },
                     NavigationEvent::TitleChanged { title } if origin.is_some() => {
                         self.log.line(format_args!("title {title}"));
@@ -3426,6 +3450,9 @@ impl Probe {
         }
         self.phase = Phase::Closing;
         self.closing_since = Some(Instant::now());
+        if let Some(line) = self.window_state.save() {
+            self.log.line(format_args!("{line}"));
+        }
         self.stop_mcp();
         if let Some(s) = self.state.as_mut() {
             self.log.line(format_args!(
@@ -4014,6 +4041,9 @@ impl Probe {
             }
         }
         let Some(s) = self.state.as_mut() else { return };
+        if matches!(event, Event::Window { .. }) {
+            self.window_state.update(&s.window);
+        }
         match event {
             Event::Quit { .. }
             | Event::Window {

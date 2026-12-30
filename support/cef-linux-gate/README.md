@@ -248,6 +248,11 @@ hosted runner the frames are CEF's software output (section "Software paint"), s
 release is exercised there too. A game packaged with `--splash` gets its native mode and the
 overlay hand-off of the Windows player (section "Custom startup screen" there).
 
+## Window size and full screen
+
+Shared `window_state.rs`: Windows player README, section "Window size and full screen". On Wayland
+the position is always the compositor's.
+
 ## Windowed view
 
 `--roves-view=window` (packaged game, off by default): Chromium presents into its own window over

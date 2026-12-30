@@ -1551,6 +1551,11 @@ pub enum FocusDirection {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum NavigationEvent {
+    /// The page entered or left full screen (`Element.requestFullscreen`,
+    /// `Document.exitFullscreen`). It fills the view; the window is the host's to change.
+    FullscreenChanged {
+        fullscreen: bool,
+    },
     LoadStart {
         url: String,
     },

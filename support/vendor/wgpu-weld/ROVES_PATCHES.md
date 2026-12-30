@@ -257,6 +257,15 @@ Libraries: `x11rb` 0.14 (MIT/Apache-2.0) and `objc2-app-kit` 0.3 (Zlib/Apache-2.
 already used here) instead of hand-written bindings; SDL3 has no call for a foreign child window.
 Removal: when upstream offers windowed browsers; otherwise propose it there.
 
+### 9. Full screen of the page
+
+Problem: `requestFullscreen()` succeeds, the page fills its view, and the host never learns that its
+window should change too.
+
+Change: `NavigationEvent::FullscreenChanged { fullscreen }` from CEF's `OnFullscreenModeChange`, in
+the display handler of the three producers. Checked by the players' runs (`page fullscreen=...`).
+Removal: when upstream reports it; it can be proposed there as it is.
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:

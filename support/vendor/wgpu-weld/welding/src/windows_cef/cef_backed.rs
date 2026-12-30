@@ -702,6 +702,16 @@ cef::wrap_display_handler! {
             ));
         }
 
+        fn on_fullscreen_mode_change(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            fullscreen: ::std::os::raw::c_int,
+        ) {
+            self.inner.events.push(CefSurfaceEvent::Navigation(
+                crate::surface::NavigationEvent::FullscreenChanged { fullscreen: fullscreen != 0 },
+            ));
+        }
+
         // CEF puts OnCursorChange on the display handler, not the render
         // handler, and types the handle differently per platform (cef::sys::HCURSOR here).
         fn on_cursor_change(

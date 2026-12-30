@@ -44,6 +44,8 @@ use game::host_api;
 mod timings;
 #[cfg(windows)]
 mod window_icon;
+#[cfg(windows)]
+mod window_state;
 
 /// Called by bootstrap.exe for the browser process and every CEF subprocess. The browser
 /// process refuses to run without sandbox information (exit 3).

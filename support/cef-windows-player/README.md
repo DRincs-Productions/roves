@@ -603,7 +603,8 @@ empty game: saves were lost twice over.
   unit-tested): every launch of one install finds the same profile, and two packages that both
   ship `play.exe` never share storage. `--roves-cache-dir=<dir>` replaces the root. Contents:
   `player.lock` (held for the whole browser-process run), `origin-port` and `cef\` (CEF's root
-  cache, with welding's per-producer `game-profile` inside). The first launch binds a free port
+  cache, with welding's per-producer `game-profile` inside), `window.json` ("Window size and full
+  screen" below). The first launch binds a free port
   and stores it (`origin-port.tmp` then rename; `player origin-port stored port=<n>`); every
   later launch binds the stored port, so the origin `http://127.0.0.1:<port>` and the saves stay
   identical. Nothing is deleted on exit. Log line: `player profile root=<dir> lock=acquired
@@ -794,6 +795,30 @@ Manual check: run `play.exe` from the artifact on the GTX 1050 and confirm the s
 the release onto the template's menu, input, closing, the icon in Explorer and the taskbar;
 save in the template, close, start again and load the save; start a second copy while the first
 runs (dialog "already running", exit 6, first copy unaffected).
+
+### Window size and full screen
+
+A packaged game opens as the player left it: size, position, maximized and full screen
+(`src/window_state.rs`, shared by the three players). They are in `window.json` in the profile
+root, written when the game closes; an isolated launch neither reads nor writes it.
+
+- The window is created with the stored state, so the startup screen already has it.
+- A stored position is used only while at least 100x100 pixels of the window are on a display;
+  otherwise the system places it. The size is limited to that display, and a damaged file means
+  the 1280x720 default.
+- `Element.requestFullscreen()` and `document.exitFullscreen()` move the window in and out of
+  full screen (`NavigationEvent::FullscreenChanged`, welding change 9). Before, the page only
+  filled the window it had. The player has no key of its own for it.
+- After a launch in full screen the page is put in full screen too (DevTools `Runtime.evaluate`
+  with `userGesture`), so `document.fullscreenElement` and the game's button are right. An
+  element of its own that the game had in full screen is not remembered: it is the whole page.
+
+Log: `window state source=default|stored ...`, `page fullscreen=<bool>`, `window state stored ...`.
+
+Libraries: SDL3 has the window calls but no storage; the maintained window-state crates are for
+Tauri and winit. Chromium 154.0.8037.98: Chrome keeps bounds and the maximized state and fits them
+with `WindowSizer::AdjustBoundsToBeVisibleOnDisplay` (`chrome/browser/ui/window_sizer/`), which
+the limits above follow; it does not restore full screen, a game does.
 
 ## Page dialogs (implemented 2026-12-02, not yet run in CI)
 

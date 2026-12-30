@@ -129,6 +129,10 @@ mod steam;
 #[cfg(target_os = "linux")]
 #[path = "../../cef-windows-player/src/window_icon.rs"]
 mod window_icon;
+/// The window as the player left it (Windows player README "Window size and full screen").
+#[cfg(target_os = "linux")]
+#[path = "../../cef-windows-player/src/window_state.rs"]
+mod window_state;
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -592,13 +596,22 @@ mod gate {
                 } else {
                     ("Roves CEF Linux gate", FIXTURE_WINDOW)
                 };
-                let mut builder = video.window(title, w, h);
+                let (mut window_state, mut builder, line) =
+                    crate::window_state::WindowState::restore(
+                        profile.as_ref().map(|p| p.root.as_path()),
+                        &video,
+                        title,
+                        (w, h),
+                    );
+                println!("gate: {line}");
                 builder.high_pixel_density();
                 if server.is_some() {
                     // Packaged game: resizable (surface and CEF view follow the pixel size).
                     builder.resizable();
                 }
                 let mut window = builder.build().map_err(|e| format!("SDL window: {e}"))?;
+                // The startup screen starts at a restored maximized or full-screen size.
+                window.sync();
                 if server.is_some() {
                     // README "Window": project icon.png, else the Roves logo.
                     let line = crate::window_icon::apply(&mut window, exe.parent());
@@ -633,6 +646,7 @@ mod gate {
                             crate::player::drive(
                                 &runtime,
                                 &mut window,
+                                &mut window_state,
                                 &mut events,
                                 &sdl_events,
                                 &sdl.mouse(),

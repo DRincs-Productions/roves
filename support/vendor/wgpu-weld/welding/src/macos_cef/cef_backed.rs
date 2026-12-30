@@ -674,6 +674,17 @@ cef::wrap_display_handler! {
             0 // let CEF log it as well
         }
 
+        fn on_fullscreen_mode_change(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            fullscreen: ::std::os::raw::c_int,
+        ) {
+            push_navigation(
+                &self.inner.events,
+                crate::surface::NavigationEvent::FullscreenChanged { fullscreen: fullscreen != 0 }
+            );
+        }
+
         fn on_title_change(
             &self,
             _browser: Option<&mut cef::Browser>,
