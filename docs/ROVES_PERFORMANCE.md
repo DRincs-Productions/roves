@@ -161,13 +161,17 @@ Tre giri alternati per riga, minimo-massimo. Il gioco è visual-novel-template.
 - La stessa pagina di prova delle API web (salvataggi, WebGL2, WebGPU, audio, video, worker, font,
   permessi) dà gli stessi esiti nei due CEF, tranne tema scuro, ClearType, elenco delle lingue e
   permessi di blocco di puntatore e tastiera, corretti nel commit CEF `5aff0e3a7`. Nel pacchetto
-  `roves-package-content-windows-51` lingue e blocchi coincidono; tema scuro e testi sono ancora da
-  guardare sullo schermo.
-- Resta diverso il font `monospace` con testo giapponese (Chrome ha font predefiniti per scrittura).
-- Finestra coperta da un'altra a tutto schermo all'avvio: la pagina è considerata nascosta e il
-  gioco resta sulla schermata iniziale. Succede anche con il player v0.10.4 pubblicato. Le misure
-  valgono solo con la finestra visibile.
-- Non ancora provati: Steam, vista fuori schermo, macOS e Linux.
+  `roves-package-content-windows-51` lingue e blocchi coincidono. Guardato sullo schermo, nella vista
+  diretta e in quella fuori schermo: tema scuro, controlli, colori di sistema, emoji e scritture non
+  latine sono a posto, e il testo `system-ui` e `serif` è identico al pixel a quello del CEF con PGO.
+- Font predefiniti: `monospace` era Courier New invece di Consolas, `cursive` Script invece di Comic
+  Sans MS, e mancavano le scelte per scrittura (giapponese, coreano, cinese, arabo, devanagari).
+  Corretto con i valori di Chrome (`chrome/browser/ui/prefs/prefs_tab_helper.cc`,
+  `chrome/app/resources/locale_settings_win.grd`) nel commit CEF `0c6765082`, non ancora compilato.
+- Con lo schermo spento o la sessione bloccata Chromium considera nascosta la pagina: il gioco resta
+  sulla schermata iniziale e prosegue appena lo schermo si riaccende, con ogni CEF. Una finestra a
+  tutto schermo davanti al player non ha questo effetto. Le misure valgono solo a schermo acceso.
+- Non ancora provati: Steam, macOS e Linux.
 
 ## Protocollo
 
