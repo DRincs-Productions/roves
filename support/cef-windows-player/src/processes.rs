@@ -10,6 +10,10 @@
 //!
 //! The first sample after the task manager starts observing has no CPU value yet (Chromium
 //! computes CPU from the difference between two refreshes); a later call has it.
+//!
+//! The Roves CEF without Chrome (the Windows package) has its own `CefTaskManager`
+//! (`cef/libcef/browser/roves/roves_task_manager.cc`): one task per process, the process ID as
+//! task ID, CPU and GPU memory unknown (`null`) in the first call.
 
 use std::sync::{Arc, Mutex};
 

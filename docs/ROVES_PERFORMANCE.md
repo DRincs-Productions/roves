@@ -203,7 +203,11 @@ valore per CEF sono un giro solo.
   concessi senza chiedere invece di restare in attesa, e c'è un nome globale in meno.
 - A freddo, con la RAM del PC quasi esaurita, entrambi i CEF hanno impiegato 20-59 s a caricare la
   pagina. Il player perdeva la host API, o il gioco, dopo 10 s: corretto nel commit `2f55c98c4ee`.
-- Prima dell'adozione: CI completa del player con questo CEF, poi macOS e Linux.
+- **Adottato nel player Windows** con `roves-package-content-pgo-windows-54` (lo stesso, più
+  `CefTaskManager` riscritto su `//content` per `get_processes` di MCP). CI completa verde (run
+  52819203782) e pacchetto della CI provato sul PC: gioco dal menu alla storia, schermo intero e
+  memoria della finestra in quattro avvii, elenco dei processi con la stessa memoria privata
+  indicata da Windows. Restano macOS e Linux.
 
 ## Protocollo
 
