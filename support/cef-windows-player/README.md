@@ -1200,7 +1200,7 @@ Pieces (`src/mcp.rs`, pure rules in `src/mcp_rules.rs`, stdio server in `mcp/`):
   === window` and `location.origin` equals the game's `http://127.0.0.1:<port>` literal, then
   defines `__ROVES__` (frozen host marker) and, with the bridge, `__ROVES_MCP__` as `{ value:
   true, writable: false, enumerable: false, configurable: false }`. It contains nothing else:
-  no pipe, no token, no record path. A CDP error, or no browser/reply within 10 s, logs `page
+  no pipe, no token, no record path. A CDP error, or no reply within 60 s, logs `page
   markers unavailable mcp=<bool> error=...` and loads the game anyway without the markers
   (fail-closed; `state.page_capability`
   `pending|registered|unavailable`). `evaluate` is refused until the registration settled, so

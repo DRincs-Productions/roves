@@ -24,13 +24,16 @@ use crate::mcp_rules::truncate_chars;
 /// CDP message ids of the registration, apart from the bridge's (`0x5256_0000..`) and
 /// welding's own screenshot ids (from 1).
 const CDP_ID_BASE: i64 = 0x5256_8000;
-/// The registration (browser ready, CDP replies) must settle within this time of the first
-/// attempt; otherwise the game loads without the markers.
-const TIMEOUT: Duration = Duration::from_secs(10);
+/// The CDP replies must arrive within this time of the first command accepted; otherwise the
+/// game loads without the markers, so without the host API. Only a safety net: a cold start on
+/// a busy PC needed more than the 10 s this used to be. The time the browser itself takes to
+/// exist does not count (nothing can be loaded before it does); the host's startup limit does.
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 enum Stage {
-    /// Not sent yet (the browser may not exist); `deadline` starts at the first attempt.
-    Unsent { deadline: Option<Instant> },
+    /// Not sent yet: `browser_host_create_browser` is asynchronous, so the browser may not
+    /// exist. Retried every turn.
+    Unsent,
     /// `Page.enable` sent as CDP message `id`. Without it the registration succeeds but
     /// nothing ever runs (`InspectorPageAgent::DidCreateMainWorldContext`).
     Enabling { id: i64, deadline: Instant },
@@ -56,7 +59,7 @@ impl PageInit {
     pub(crate) fn new(script: String) -> Self {
         Self {
             script,
-            stage: Stage::Unsent { deadline: None },
+            stage: Stage::Unsent,
             next_id: CDP_ID_BASE,
             registered: None,
         }
@@ -69,12 +72,13 @@ impl PageInit {
         params: Value,
     ) -> Result<i64, String> {
         let id = self.next_id;
-        self.next_id += 1;
         let message = json!({ "id": id, "method": method, "params": params });
         producer
             .send_devtools_message(&message.to_string())
-            .map(|()| id)
-            .map_err(|error| format!("{method}: {error}"))
+            .map_err(|error| format!("{method}: {error}"))?;
+        // Only a sent command uses its id: the first one is retried every turn.
+        self.next_id += 1;
+        Ok(id)
     }
 
     /// Consumes `message` when it is a reply to one of the registration's commands.
@@ -104,19 +108,18 @@ impl PageInit {
     ) -> Option<Result<String, String>> {
         let now = Instant::now();
         match self.stage {
-            Stage::Unsent { deadline } => {
-                let deadline = deadline.unwrap_or(now + TIMEOUT);
+            Stage::Unsent => {
                 // The Page domain stays enabled for the whole session: Chromium keeps it in
                 // the DevTools session state and re-enables it in every later renderer, so
                 // the script also runs after the about:blank -> game process swap.
-                self.stage = match self.send(producer, "Page.enable", json!({})) {
-                    Ok(id) => Stage::Enabling { id, deadline },
-                    // Typically "the browser is not ready yet": retried next turn.
-                    Err(error) if now >= deadline => Stage::Ready(Err(error)),
-                    Err(_) => Stage::Unsent {
-                        deadline: Some(deadline),
-                    },
-                };
+                // An error is "the browser is not ready yet": giving up here would only make
+                // the navigation that follows fail for the same reason.
+                if let Ok(id) = self.send(producer, "Page.enable", json!({})) {
+                    self.stage = Stage::Enabling {
+                        id,
+                        deadline: now + TIMEOUT,
+                    };
+                }
             },
             Stage::Enabled { deadline } => {
                 let params = json!({ "source": self.script.as_str(), "runImmediately": false });

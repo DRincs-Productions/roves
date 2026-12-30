@@ -174,7 +174,7 @@ shows the bundle's `.icns`, section "Application icon"):
   with the script of `mcp_rules::page_marker_script`. The browser starts on `about:blank`;
   its navigation events are skipped (`gate: bootstrap document ...`) and the game URL is
   loaded once the registration settled (`gate: page markers registered`, or `unavailable`
-  after 10 s, then the game loads without the marker). With the local MCP bridge running
+  after 60 s without a reply, then the game loads without the marker). With the local MCP bridge running
   (section "Local MCP bridge") the same script also defines `window.__ROVES_MCP__`.
 - **Input** (`support/cef-windows-player/src/input.rs`): SDL3 mouse move/buttons (click
   count from CEF), wheel (120 per line, as on Windows), key down/up, committed text
