@@ -167,13 +167,43 @@ Tre giri alternati per riga, minimo-massimo. Il gioco è visual-novel-template.
 - Font predefiniti: `monospace` era Courier New invece di Consolas, `cursive` Script invece di Comic
   Sans MS, e mancavano le scelte per scrittura (giapponese, coreano, cinese, arabo, devanagari).
   Corretto con i valori di Chrome (`chrome/browser/ui/prefs/prefs_tab_helper.cc`,
-  `chrome/app/resources/locale_settings_win.grd`) nel commit CEF `0c6765082`, non ancora compilato.
+  `chrome/app/resources/locale_settings_win.grd`) nel commit CEF `0c6765082`; verificato sul pacchetto 53 (sezione seguente).
 - Con lo schermo spento o la sessione bloccata Chromium considera nascosta la pagina: il gioco resta
   sulla schermata iniziale e prosegue appena lo schermo si riaccende, con ogni CEF. Una finestra a
   tutto schermo davanti al player non ha questo effetto. Le misure valgono solo a schermo acceso.
 - Steam con il client reale (pacchetto Steam v0.10.4 con i file di CEF 51): l'overlay si apre sopra
   il gioco e si chiude nella vista diretta e in quella fuori schermo, uscita 0.
 - Non ancora provati: macOS e Linux.
+
+## CEF senza Chrome con PGO (30 dicembre 2026)
+
+`roves-package-content-pgo-windows-53` (senza `//chrome/browser`, profili PGO di Chrome, font
+predefiniti di Chrome) contro `roves-package-pgo-windows-48`, stesso player v0.10.4, stesso PC
+(GTX 1050, 12 GB di RAM), schermo acceso. Tre giri alternati, minimo-massimo; le righe con un solo
+valore per CEF sono un giro solo.
+
+| | CEF con PGO | Senza Chrome, con PGO |
+|---|---|---|
+| `libcef.dll` / cartella del player | 300,6 / 419 MB | 213,4 / 289 MB |
+| RAM privata, scena leggera | 200-208 MB | 166-168 MB |
+| CPU totale, scena leggera (di un core) | 31-52% | 39-47% |
+| P95 / P99, scena leggera | 16,9-17,1 / 17,1-17,2 ms | 17,0-17,1 / 17,2 ms |
+| Elementi della pagina e layout, lavoro fisso | 71,6-73,5 ms | 69,3-71,2 ms |
+| Media geometrica, lavoro fisso | 35,5-36,5 ms | 35,9-36,3 ms |
+| Processi, gioco vero | 6 | 5 |
+| RAM privata, menu / inizio della storia | 287 / 424 MB | 255 / 399 MB |
+| Gioco visibile dall'avvio, a caldo | 1401 ms | 1236 ms |
+| Vista fuori schermo: CPU / P99 / RAM | 105% / 23,1 ms / 215 MB | 100% / 22,5 ms / 176 MB |
+
+- Il lavoro fisso è alla pari: il PGO recupera il ritardo del primo pacchetto senza Chrome. CPU e
+  fluidità sono alla pari entro la variazione tra i giri.
+- La pagina con tema scuro, controlli, `monospace`, `cursive`, emoji e scritture non latine è
+  identica a quella del CEF con PGO (nessun pixel con differenza oltre 8 su 255).
+- API web: 42 esiti raccolti con entrambi. Differenze: il salvataggio persistente e il MIDI sono
+  concessi senza chiedere invece di restare in attesa, e c'è un nome globale in meno.
+- A freddo, con la RAM del PC quasi esaurita, entrambi i CEF hanno impiegato 20-59 s a caricare la
+  pagina. Il player perdeva la host API, o il gioco, dopo 10 s: corretto nel commit `2f55c98c4ee`.
+- Prima dell'adozione: CI completa del player con questo CEF, poi macOS e Linux.
 
 ## Protocollo
 
