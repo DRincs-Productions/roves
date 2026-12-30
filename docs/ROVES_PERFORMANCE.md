@@ -171,7 +171,9 @@ Tre giri alternati per riga, minimo-massimo. Il gioco è visual-novel-template.
 - Con lo schermo spento o la sessione bloccata Chromium considera nascosta la pagina: il gioco resta
   sulla schermata iniziale e prosegue appena lo schermo si riaccende, con ogni CEF. Una finestra a
   tutto schermo davanti al player non ha questo effetto. Le misure valgono solo a schermo acceso.
-- Non ancora provati: Steam, macOS e Linux.
+- Steam con il client reale (pacchetto Steam v0.10.4 con i file di CEF 51): l'overlay si apre sopra
+  il gioco e si chiude nella vista diretta e in quella fuori schermo, uscita 0.
+- Non ancora provati: macOS e Linux.
 
 ## Protocollo
 

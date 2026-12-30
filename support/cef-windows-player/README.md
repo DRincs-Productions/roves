@@ -1080,7 +1080,8 @@ ships that DLL next to `play.exe`.
      of the SDK we ship); exit Steam fully and start it again so that it updates.
   2. The account needs Spacewar (App ID 480): Win+R, `steam://install/480`, then it is in the
      Library; it need not be started. Without it the client answers `ConnectToGlobalUser failed`,
-     the same `FailedGeneric` in our log.
+     the same `FailedGeneric` in our log. A client locked by its family PIN (Family View) answers
+     the same for every app, although it looks signed in: unlock it first.
   3. Extract `roves_shell_windows_steam.zip`, copy `steam-overlay-fixture/game` into it as `game`
      and write `480` in a `steam_appid.txt` next to `play.exe`.
   4. `pip install pillow psutil`, then, once per view and without touching mouse and keyboard:
