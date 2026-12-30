@@ -135,6 +135,40 @@ Il primo giro senza PGO è escluso: tutte le fasi erano più lente, anche il cal
 - Adottato nella CI del player Windows (`ROVES_CEF_PACKAGE_TAG`). macOS e Linux restano senza PGO.
 - Limiti: un solo PC, intervalli letti dalla pagina e non da PresentMon, avvio non misurato.
 
+## CEF senza Chrome: primo pacchetto (30 dicembre 2026)
+
+`roves-package-content-windows-50` (ramo CEF `roves/content-bootstrap`: libcef parte dal solo
+livello `//content` di Chromium, niente `//chrome/browser`; senza PGO) contro
+`roves-package-pgo-windows-48`, stesso player v0.10.4 e stesse condizioni della sezione precedente.
+Tre giri alternati per riga, minimo-massimo. Il gioco è visual-novel-template.
+
+| | CEF con PGO | Senza Chrome |
+|---|---|---|
+| `libcef.dll` / cartella del player | 300,6 / 419 MB | 226,7 / 301 MB |
+| Processi, menu del gioco | 6 | 5 |
+| RAM privata, menu / inizio della storia | 285-293 / 431-439 MB | 255-256 / 397-399 MB |
+| RAM privata, scena leggera | 200-202 MB | 168 MB |
+| Inizializzazione di CEF, a caldo | 178-306 ms | 94-108 ms |
+| Gioco visibile dall'avvio, a caldo | 1336-1449 ms | 1131-1314 ms |
+| CPU totale, scena leggera (di un core) | 48-51% | 44-56% |
+| P95 / P99, scena leggera | 17,1-17,2 / 17,2-17,3 ms | 17,1 / 17,2-17,3 ms |
+| Elementi della pagina e layout, lavoro fisso | 72,9-77,4 ms | 86,1-90,2 ms |
+| Media geometrica, lavoro fisso | 35,4-37,0 ms | 38,4-38,9 ms |
+
+- Il lavoro fisso è più lento perché questo pacchetto non ha il PGO: i valori sono quelli di
+  `roves-package-chrome-windows-45`. La variante da valutare è senza Chrome *con* PGO.
+- Un solo intervallo oltre 25 ms (50 ms) in un giro senza Chrome; nessuno con il PGO.
+- La stessa pagina di prova delle API web (salvataggi, WebGL2, WebGPU, audio, video, worker, font,
+  permessi) dà gli stessi esiti nei due CEF, tranne tema scuro, ClearType, elenco delle lingue e
+  permessi di blocco di puntatore e tastiera, corretti nel commit CEF `5aff0e3a7`. Nel pacchetto
+  `roves-package-content-windows-51` lingue e blocchi coincidono; tema scuro e testi sono ancora da
+  guardare sullo schermo.
+- Resta diverso il font `monospace` con testo giapponese (Chrome ha font predefiniti per scrittura).
+- Finestra coperta da un'altra a tutto schermo all'avvio: la pagina è considerata nascosta e il
+  gioco resta sulla schermata iniziale. Succede anche con il player v0.10.4 pubblicato. Le misure
+  valgono solo con la finestra visibile.
+- Non ancora provati: Steam, vista fuori schermo, macOS e Linux.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,
