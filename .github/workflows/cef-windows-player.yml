@@ -2295,6 +2295,21 @@ jobs:
           Start-Sleep -Seconds 3
           if (Get-Process play -ErrorAction SilentlyContinue) { Write-Output '::error::play.exe processes left running'; $code = 1 }
           if ($code -ne 0) { Write-Output "::error::MCP package smoke failed (exit $code)"; exit 1 }
+      - name: no Chromium log in the packages
+        # Every test above ran the packages in place. A CEF that writes debug.log next to the
+        # executable (Chromium's default) would fill the player's game folder, and the released
+        # zips would carry the log of these tests.
+        shell: pwsh
+        run: |
+          $packages = Get-ChildItem $env:RUNNER_TEMP -Directory -Filter 'roves-cef-vn*-package'
+          if (-not $packages) { Write-Output '::error::no package folder found'; exit 1 }
+          $logs = $packages | Get-ChildItem -Recurse -File -Include 'debug.log', 'chrome_debug.log'
+          foreach ($log in $logs) {
+            Write-Output "::error::Chromium wrote $($log.FullName) ($($log.Length) bytes): $(Get-Content $log.FullName -TotalCount 1)"
+          }
+          if ($logs) { exit 1 }
+          Write-Output "::notice::no Chromium log in $($packages.Name -join ', ')"
+
       - name: upload the MCP-enabled package (MCP candidate opt-in)
         if: (success() || failure()) && steps.mcp_package.outcome == 'success' && env.ROVES_CEF_MCP_CANDIDATE == 'true'
         uses: actions/upload-artifact@v4
