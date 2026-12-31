@@ -208,6 +208,9 @@ valore per CEF sono un giro solo.
   52819203782) e pacchetto della CI provato sul PC: gioco dal menu alla storia, schermo intero e
   memoria della finestra in quattro avvii, elenco dei processi con la stessa memoria privata
   indicata da Windows. Restano macOS e Linux.
+- Dal 2026-12-31 il pacchetto è `roves-package-content-pgo-windows-62`: uguale al 54, ma senza il
+  file `debug.log` che il 54 scriveva accanto a `play.exe` (fork CEF `46a8308b7`). Le misure sopra
+  sono del 53 e non sono state ripetute.
 
 ## Protocollo
 
