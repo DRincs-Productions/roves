@@ -207,10 +207,13 @@ valore per CEF sono un giro solo.
   `CefTaskManager` riscritto su `//content` per `get_processes` di MCP). CI completa verde (run
   52819203782) e pacchetto della CI provato sul PC: gioco dal menu alla storia, schermo intero e
   memoria della finestra in quattro avvii, elenco dei processi con la stessa memoria privata
-  indicata da Windows. Restano macOS e Linux.
+  indicata da Windows. Resta macOS.
 - Dal 2026-12-31 il pacchetto è `roves-package-content-pgo-windows-62`: uguale al 54, ma senza il
   file `debug.log` che il 54 scriveva accanto a `play.exe` (fork CEF `46a8308b7`). Le misure sopra
   sono del 53 e non sono state ripetute.
+- **Adottato nel player Linux** (2026-12-31) con `roves-package-content-pgo-linux-63`: gate completo
+  verde (run 52988159738: grafica via software, Steam emulato, MCP, audio, sandbox). Velocità e memoria
+  su Linux non sono state misurate.
 
 ## Protocollo
 
