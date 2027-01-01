@@ -70,7 +70,7 @@ Unix modes, the setuid `chrome-sandbox` and macOS framework symlinks survive.
 | `--splash <file>`           | Default: `roves.splash` in the game's `package.json`. JS/TS module (`defineSplash` from `@drincs/roves-api/splash`) controlling the startup screen; bundled with its images into `game/roves-splash/`. Player v0.10.1+, needs the game's `package.json`. See the `roves-splash` skill. |
 | `--precompile-effects`      | Write `game/roves-effects.json`: the Windows player precompiles the game's CSS effects at every launch. Off by default; costs CPU at each launch, only for games with heavy effects that stutter on first draw. |
 | `--enable-mcp`              | Package the MCP development player (`roves_shell_<platform>_mcp.zip`). Cannot be combined with `--steam`.                                                                                   |
-| `-n, --name <name>`         | Base name of the zip and of the folder inside it. Default `roves-game`.                                                                                                                     |
+| `-n, --name <name>`         | Base name of the zip and of the folder inside it. Default: the `name` in the game's `package.json` without its scope, else `roves-game` (before roves-cli 0.11: always `roves-game`).                                                                                                                     |
 | `-o, --out-dir <dir>`       | Where outputs are written. Default: current directory.                                                                                                                                      |
 | `--no-extract`              | Write only the zip, not the unzipped folder.                                                                                                                                                |
 | `--shell-version <tag>`     | Engine release of the player (default: the pinned version, see below).                                                                                                                      |
@@ -138,7 +138,7 @@ source is used.
 ### Examples
 
 ```bash
-# Windows package of dist/ on a Windows machine -> ./roves-game.zip and ./roves-game/
+# Windows package of dist/ on a Windows machine -> ./<package name>.zip and ./<package name>/
 roves bundle -c dist
 
 # All three desktop platforms from one machine, named my-game_<platform>.zip, into release/
