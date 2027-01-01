@@ -41,9 +41,9 @@ permissions:
 
 jobs:
   macos-arm64:
-    # macos-26 arm64: on 2026-11-26 every macos-15 arm64 job of the v0.9.0 release was cancelled
-    # unacquired (capacity) for hours, while macos-26 (macos-latest) jobs started at once.
-    runs-on: macos-26
+    # macos-latest is the macos-26 arm64 image: on 2026-12-31 jobs labelled macos-26 were never
+    # acquired, while macos-latest jobs got that same image.
+    runs-on: macos-latest
     timeout-minutes: 75
     env:
       # The repository root rust-toolchain.toml pins the engine toolchain; welding needs
@@ -53,7 +53,7 @@ jobs:
       # fork) the gate is built against, instead of the official CEF 154 that cef-dll-sys
       # downloads. Empty means the official CEF (until the fork's package for this
       # platform passes the gate).
-      ROVES_CEF_PACKAGE_TAG: roves-package-chrome-macos-41
+      ROVES_CEF_PACKAGE_TAG: roves-package-content-pgo-macos-70
     steps:
       - uses: actions/checkout@v4
         with:
