@@ -219,6 +219,22 @@ valore per CEF sono un giro solo.
   CEF 111 MB contro 174 (`roves-package-chrome-macos-41`). Velocità e memoria su macOS non sono state
   misurate, e nessuna prova su un Mac reale.
 
+### Cosa resta da togliere in fase di build (2027-01-01)
+
+Grafo `out/roves_content` (`ninja -t inputs libcef`) e testi dentro `libcef.dll` della v0.10.5:
+
+- Il grafo compila circa 34.400 sorgenti. Sincronizzazione, criteri aziendali, accesso con account
+  Google, aggiornamenti, compilazione moduli, `zucchini`, `private_ai` e codice di prova sono meno di
+  1.000, circa il 3%.
+- Nella DLL pubblicata quasi tutti non lasciano tracce: il link scarta già il codice non usato
+  (`/OPT:REF`, `/OPT:ICF`). Toglierli accorcia la compilazione, non il pacchetto né la memoria.
+- Restano residui piccoli: `optimization_guide`, parti di `openscreen` e di Headless.
+- Il resto (WebRTC, WebNN con TFLite e XNNPACK, WebAuthn, Bluetooth, audio IAMF) serve alle API web,
+  che il player conserva tutte.
+- Esito: nessuna build del motore solo per questi tagli. Includerli nella prossima build necessaria
+  per altri motivi (aggiornamento di CEF, ThinLTO, codec). Limite della prova: la ricerca dei testi
+  indica la presenza di un'area, non i suoi byte; per quelli serve il file map del link.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,
