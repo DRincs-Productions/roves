@@ -820,6 +820,19 @@ Tauri and winit. Chromium 154.0.8037.98: Chrome keeps bounds and the maximized s
 with `WindowSizer::AdjustBoundsToBeVisibleOnDisplay` (`chrome/browser/ui/window_sizer/`), which
 the limits above follow; it does not restore full screen, a game does.
 
+### Language of the game
+
+The page gets the languages of the operating system (`src/language.rs`, shared by the three
+players): `navigator.language(s)`, `Intl`, the `Accept-Language` header and the texts of page
+controls. A game with i18next's language detector therefore starts in the player's language. CEF
+alone always says `en-US`. `SDL_PREFERRED_LOCALES=ja_JP` in the environment replaces the system's
+languages, to try a translation. Log: `languages system=it-IT,en-US`.
+
+Libraries: SDL3's `SDL_GetPreferredLocales`, already linked; CEF's `accept_language_list` through
+welding change 10 and Chromium's `--lang`. Chromium 154.0.8037.98: Chrome takes its UI language from
+the system and its page languages from that translation's `IDS_ACCEPT_LANGUAGES`, which end in
+`en-US,en`; here the whole system list is used, with English last when it is missing.
+
 ## Page dialogs (implemented 2026-12-02, not yet run in CI)
 
 `page_dialogs.rs`, shared by the three players. Game mode sets welding's `handle_dialogs`

@@ -266,6 +266,16 @@ Change: `NavigationEvent::FullscreenChanged { fullscreen }` from CEF's `OnFullsc
 the display handler of the three producers. Checked by the players' runs (`page fullscreen=...`).
 Removal: when upstream reports it; it can be proposed there as it is.
 
+### 10. Languages of the page
+
+Problem: CEF takes the languages of the page only from `CefSettings`, and `CefRuntimeConfig` does
+not expose them, so `navigator.language` is `en-US` on every computer.
+
+Change: `CefRuntimeConfig::accept_language_list: Option<String>`, passed to
+`CefSettings::accept_language_list` (default `None`, no behaviour change). Checked by the players'
+MCP fixture smoke (`SDL_PREFERRED_LOCALES=it_IT`).
+Removal: when upstream exposes it; it can be proposed there as it is.
+
 ## Upstream
 
 Not opened yet (no credentials in this session); see `TODO.md`. Prepared texts:

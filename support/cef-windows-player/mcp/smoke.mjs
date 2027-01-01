@@ -308,6 +308,8 @@ async function fixture([exe, fixtureDir, out]) {
   const gameLog = join(resolve(out), "game.log");
   const game = launch(resolve(exe), {
     out: resolve(out), gameLog, game: fixtureDir, mcp: true, autoCloseMs: 45_000, timeoutMs: 90_000,
+    // An Italian computer, whatever the runner is (language.rs).
+    env: { ...process.env, SDL_PREFERRED_LOCALES: "it_IT" },
   });
   let client;
   try {
@@ -344,6 +346,11 @@ async function fixture([exe, fixtureDir, out]) {
     });
     assert.deepEqual(page, { origin: record.origin, title: "roves mcp fixture", ready: true });
     assert.equal(state.page_capability, "registered");
+    // The game sees the languages of the system.
+    assert.deepEqual(await client.value("evaluate_script", {
+      expression: "({ language: navigator.language, languages: [...navigator.languages], " +
+        "intl: Intl.DateTimeFormat().resolvedOptions().locale })",
+    }), { language: "it-IT", languages: ["it-IT", "it", "en-US", "en"], intl: "it-IT" });
 
     // The page covers the whole window, also when that is larger than the desktop (CI: 1024x768).
     if (WINDOWS) {

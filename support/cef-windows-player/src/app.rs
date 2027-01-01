@@ -398,6 +398,10 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
     ));
     let mut config = CefRuntimeConfig::new(cef_path, CefSandboxMode::Sandboxed);
     config.cache_path = Some(options.cache_dir.clone());
+    log.line(format_args!(
+        "languages system={}",
+        crate::language::follow_system(&mut config).unwrap_or_default()
+    ));
     config.command_line_switches.push((
         "enable-features".to_owned(),
         Some(GRAPHITE_FAST_SHADERS.to_owned()),

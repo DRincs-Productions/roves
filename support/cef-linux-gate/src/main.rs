@@ -61,6 +61,10 @@ mod key_rules;
 #[cfg(target_os = "linux")]
 #[path = "../../cef-macos-gate/src/keys.rs"]
 mod keys;
+/// The system's languages for the page (Windows player README "Language of the game").
+#[cfg(target_os = "linux")]
+#[path = "../../cef-windows-player/src/language.rs"]
+mod language;
 /// The players' optional local MCP bridge (Windows player README "Local MCP bridge"; on
 /// Linux a unix-domain socket in the private session directory), driven by `session.rs`.
 #[cfg(target_os = "linux")]
@@ -545,6 +549,10 @@ mod gate {
             // validated on. Wayland is a documented gap, not a silent fallback.
             ("ozone-platform".to_owned(), Some("x11".to_owned())),
         ];
+        println!(
+            "gate: languages system={}",
+            crate::language::follow_system(&mut config).unwrap_or_default()
+        );
         // Game mode: one game document per window (`game_rules::single_document_switches`).
         if server.is_some() {
             for (name, value) in crate::game_rules::single_document_switches() {

@@ -17,6 +17,8 @@ mod input;
 #[cfg(windows)]
 mod keys;
 #[cfg(windows)]
+mod language;
+#[cfg(windows)]
 mod mcp;
 #[cfg(windows)]
 mod mcp_rules;

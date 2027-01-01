@@ -52,6 +52,10 @@ pub struct CefRuntimeConfig {
     /// Override only the product token, e.g. `MyApp/1.0`, keeping the rest of
     /// the `User-Agent` Chromium would have sent.
     pub user_agent_product: Option<String>,
+    /// Languages of `navigator.languages` and of the `Accept-Language` header, comma separated
+    /// and without spaces (`it-IT,en-US`), for the whole process. `None` keeps CEF's `en-US,en`.
+    /// The `lang` command-line switch is a different setting: Chromium's own texts and `Intl`.
+    pub accept_language_list: Option<String>,
     /// Chromium command-line switches, applied before CEF processes its own.
     ///
     /// `("disable-popup-blocking", None)` for a bare flag,
@@ -86,6 +90,7 @@ impl CefRuntimeConfig {
             cef_path: cef_path.into(),
             user_agent: None,
             user_agent_product: None,
+            accept_language_list: None,
             command_line_switches: Vec::new(),
             sandbox,
             browser_subprocess_path: None,
@@ -400,6 +405,9 @@ mod cef_backed {
         }
         if let Some(product) = config.user_agent_product.as_deref() {
             s.user_agent_product = product.into();
+        }
+        if let Some(languages) = config.accept_language_list.as_deref() {
+            s.accept_language_list = languages.into();
         }
         s
     }

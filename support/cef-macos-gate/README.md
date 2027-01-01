@@ -239,6 +239,10 @@ rules (`CustomSplash`, Windows README section "Custom startup screen").
 Shared `window_state.rs`: Windows player README, section "Window size and full screen". On Wayland
 the position is always the compositor's.
 
+## Language of the game
+
+Shared `language.rs`: Windows player README, section "Language of the game".
+
 ## Windowed view
 
 `--roves-view=window` (packaged game, off by default): Chromium presents into its own window over

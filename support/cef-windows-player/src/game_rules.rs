@@ -34,6 +34,37 @@ pub(crate) fn single_document_switches() -> [(&'static str, Option<&'static str>
     ]
 }
 
+/// The `accept_language_list` of CEF for the system's locales (language, country), preferred
+/// first: `it-IT,en-US`. CEF adds the plain language after each (`it-IT,it,en-US,en`). English
+/// closes the list when the system has none, as in Chrome's defaults for other languages
+/// (`IDS_ACCEPT_LANGUAGES`), so a game without the player's language finds English before its own
+/// fallback. `None` without a usable locale.
+pub(crate) fn accept_languages(system: &[(String, Option<String>)]) -> Option<String> {
+    let part = |text: &str, sizes: std::ops::RangeInclusive<usize>| {
+        sizes.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    };
+    let mut tags: Vec<String> = Vec::new();
+    for (language, country) in system {
+        if !part(language, 2..=3) {
+            continue;
+        }
+        let tag = match country {
+            Some(country) if part(country, 2..=3) => format!("{language}-{country}"),
+            _ => language.clone(),
+        };
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    if tags.is_empty() {
+        return None;
+    }
+    if !tags.iter().any(|tag| tag == "en" || tag.starts_with("en-")) {
+        tags.push("en-US".to_owned());
+    }
+    Some(tags.join(","))
+}
+
 /// Whether a main-frame URL stays on the game's loopback origin. `origin` has no trailing
 /// slash; `http://127.0.0.1:1234` must not match `http://127.0.0.1:12345/`, nor
 /// `http://127.0.0.1:1234@evil.example/`.
@@ -1357,6 +1388,30 @@ impl Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accept_languages_follow_the_system_and_end_in_english() {
+        let list = |tags: &[(&str, &str)]| {
+            let system: Vec<_> = tags
+                .iter()
+                .map(|(l, c)| ((*l).to_owned(), (!c.is_empty()).then(|| (*c).to_owned())))
+                .collect();
+            accept_languages(&system)
+        };
+        assert_eq!(list(&[("it", "IT")]).as_deref(), Some("it-IT,en-US"));
+        assert_eq!(list(&[("en", "GB")]).as_deref(), Some("en-GB"));
+        assert_eq!(
+            list(&[("ja", "JP"), ("en", "US"), ("ja", "JP")]).as_deref(),
+            Some("ja-JP,en-US")
+        );
+        assert_eq!(
+            list(&[("es", "419"), ("eo", "")]).as_deref(),
+            Some("es-419,eo,en-US")
+        );
+        assert_eq!(list(&[("fr", "x;y")]).as_deref(), Some("fr,en-US"));
+        assert_eq!(list(&[("C", ""), ("", "US")]), None);
+        assert_eq!(list(&[]), None);
+    }
 
     // Representative logo, wordmark and bar sizes (`src/splash.rs` has the real `LOGO_PX`,
     // build-generated `WORDMARK_SIZE` and `BAR_SIZE`); the layout rules do not depend on them.
