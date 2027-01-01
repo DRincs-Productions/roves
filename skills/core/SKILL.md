@@ -66,6 +66,8 @@ Unix modes, the setuid `chrome-sandbox` and macOS framework symlinks survive.
 | `--icon-ico <file>`         | Project `.ico` for `play.exe` (Windows). Default: generated from the PNG, else `<content-dir>/icon.ico` or `favicon.ico`. On macOS/Linux only used as the window icon when there is no PNG. |
 | `--steam`                   | Package the Steam variant (`roves_shell_<platform>_steam.zip`).                                                                                                                             |
 | `--steam-app-id <id>`       | Write `steam_appid.txt` with this App ID next to the executable (for local testing outside Steam; Steam itself does not need it). Requires `--steam`.                                       |
+| `--no-convert-mp4`          | Leave the MP4 files the player cannot play (H.264, HEVC, AAC) as they are. Default: they are converted to VP9 and Opus in the package, with the same names. See "MP4 files". |
+| `--install-ffmpeg`          | When that conversion needs ffmpeg and there is none, download it into the cache without asking. |
 | `--no-splash`               | Ignore the startup screen declared in `package.json`. |
 | `--splash <file>`           | Default: `roves.splash` in the game's `package.json`. JS/TS module (`defineSplash` from `@drincs/roves-api/splash`) controlling the startup screen; bundled with its images into `game/roves-splash/`. Player v0.10.1+, needs the game's `package.json`. See the `roves-splash` skill. |
 | `--precompile-effects`      | Write `game/roves-effects.json`: the Windows player precompiles the game's CSS effects at every launch. Off by default; costs CPU at each launch, only for games with heavy effects that stutter on first draw. |
@@ -78,7 +80,20 @@ Unix modes, the setuid `chrome-sandbox` and macOS framework symlinks survive.
 | `--no-cache`                | Download into a temporary directory instead of the cache.                                                                                                                                   |
 | `--refresh`                 | Download again even if cached.                                                                                                                                                              |
 | `--json`                    | Print the results as JSON on stdout.                                                                                                                                                        |
-| `--progress <format>` | `plain` (default) or `json`: one `{"type":"progress","platform","stage","fraction"}` line per event on stderr (stages `downloading`, `assembling`, `extracting`, `done`), for tools that show a progress bar. |
+| `--progress <format>` | `plain` (default) or `json`: one `{"type":"progress","platform","stage","fraction"}` line per event on stderr (stages `converting`, `downloading`, `assembling`, `extracting`, `done`), for tools that show a progress bar. |
+
+### MP4 files
+
+The desktop player cannot decode H.264, HEVC or AAC, the codecs of most MP4 files. Do not use MP4
+in a game: convert video to WebM (VP9 or AV1) and audio to Ogg or MP3 when the game is built,
+for example with the `ffmpeg` pipe of AssetPack (`@assetpack/core/ffmpeg`, `inputs: [".mp4"]`,
+`outputs: [{ formats: [".webm"], recompress: false, options: { videoCodec: "libvpx-vp9",
+audioCodec: "libopus", outputOptions: ["-crf 30", "-b:v 0"] } }]`).
+
+As a fallback, `roves bundle` (roves-cli 0.12+) warns and converts those files in the package,
+keeping their names, so the game's code does not change. It needs ffmpeg: from the `PATH`, or
+downloaded into the cache (asks on a terminal; pass `--install-ffmpeg` in scripts, where without
+it the files stay as they are and do not play). `roves check-media -c dist --json` lists them.
 
 ### Outputs
 

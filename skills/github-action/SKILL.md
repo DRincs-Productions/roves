@@ -113,6 +113,13 @@ Outputs: `archive-path`, `bundle-dir`, `mcp-enabled`, `content-layout`, `icon-so
 
 Keep signing material in repository secrets, never in the workflow file.
 
+## MP4 files
+
+The desktop player cannot play H.264, HEVC or AAC. The action converts the MP4 files it finds
+(ffmpeg is installed for the run, names stay the same) and prints a `::warning::`. It costs time in
+every run, so convert the media in the game's build instead, for example with AssetPack; see the
+`roves` skill, "MP4 files".
+
 ## When a step fails
 
 - `content dir ... has no index.html`: the build did not run, or `content-dir` points at the
