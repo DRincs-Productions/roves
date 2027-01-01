@@ -218,6 +218,10 @@ valore per CEF sono un giro solo.
   verde (run 53126828297: Metal, sandbox, salvataggi, pacchetto Steam senza client, MCP). Archivio del
   CEF 111 MB contro 174 (`roves-package-chrome-macos-41`). Velocità e memoria su macOS non sono state
   misurate, e nessuna prova su un Mac reale.
+- Testi del browser tolti da `locales/` (2027-01-01, fork CEF `49dfe2744`, `roves-package-content-pgo-windows-71`):
+  da 4.145 a circa 680 testi per lingua, cartella da 16,7 a 1,7 MB. I testi rimasti sono uguali in
+  tutte le 220 lingue e varianti; pagina con moduli, date, file, video e audio in italiano identica
+  al pixel (GTX 1050, vista fuori schermo).
 
 ### Cosa resta da togliere in fase di build (2027-01-01)
 
