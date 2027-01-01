@@ -456,6 +456,10 @@ release needs no pin bump** anywhere. A new minor or major player (`v0.10.x`) st
   loader, Rust through `include_str!`). Update the README and check both paths. Its roves-cli
   sidecar pin is `src/lib/roves-cli-version.txt`.
 
+`roves-vscode` has no pin of its own: it bundles `@drincs/roves-cli` and runs the player range of
+that version, so after a roves-cli release with a new player range (or changes to what a running
+game gets), update the dependency and publish the extension (tag `X.Y.Z`, without `v`).
+
 The CLI pins (`ROVES_CLI_VERSION`, `roves-cli-version.txt`) stay exact: bump them whenever a
 roves-cli release changes what the consumers should ship.
 

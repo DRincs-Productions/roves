@@ -1,6 +1,6 @@
 ---
 name: roves-splash
-description: Use when a Roves game should have its own startup / loading screen instead of (or after) the Roves one - writing a splash module with defineSplash from @drincs/roves-api/splash (native mode roves/background/image, holdNative, show(ctx) with the loading state, gameReady, native.release/show/hide, finish), packaging it with roves bundle --splash, the roves-action splash input or Packmaster's Loading screen setting, and diagnosing a splash that does not appear or does not end.
+description: Use when a Roves game should have its own startup / loading screen instead of (or after) the Roves one - writing a splash module with defineSplash from @drincs/roves-api/splash (native mode roves/background/image, holdNative, show(ctx) with the loading state, gameReady, native.release/show/hide, finish), declaring it as roves.splash in package.json (or roves bundle --splash, the roves-action splash input, Packmaster's Loading screen setting), and diagnosing a splash that does not appear or does not end.
 ---
 
 # Custom startup screen (`@drincs/roves-api/splash`)
@@ -73,11 +73,15 @@ Rules:
 ## Packaging
 
 ```bash
-roves bundle -c dist --splash ./splash.ts
+roves bundle -c dist
 ```
 
-- roves-action: input `splash: ./splash.ts`.
-- Packmaster: Configure -> Advanced -> **Loading screen**.
+- Declare it once in the game's `package.json` (path relative to it):
+  `"roves": { "splash": "./splash/splash.ts" }`. `roves bundle` (CLI 0.10.0+), roves-action,
+  Packmaster and the VS Code extension (0.3.0+) all read it. A startup screen that shows in
+  the CI build but not locally means this field is missing.
+- Per-package override: `roves bundle --splash <file>`, roves-action input `splash`,
+  Packmaster Configure -> Advanced -> **Loading screen**. `--no-splash` ignores the field.
 - The bundle goes to `game/roves-splash/` (`splash.js`, `assets/<name>-<hash>.<ext>`,
   `native.png` for image mode) and `game/roves-game.json` gets a `splash` entry. The game's
   `package.json` must be found (above the content dir or `--project-dir`).
