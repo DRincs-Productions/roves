@@ -346,11 +346,15 @@ async function fixture([exe, fixtureDir, out]) {
     });
     assert.deepEqual(page, { origin: record.origin, title: "roves mcp fixture", ready: true });
     assert.equal(state.page_capability, "registered");
-    // The game sees the languages of the system.
-    assert.deepEqual(await client.value("evaluate_script", {
+    // The game sees the languages of the system. Intl gets Chromium's locale, the text pack it
+    // loaded ("it"); on Linux that one also follows LANGUAGE/LANG, so it is only logged there.
+    const { intl, ...languages } = await client.value("evaluate_script", {
       expression: "({ language: navigator.language, languages: [...navigator.languages], " +
         "intl: Intl.DateTimeFormat().resolvedOptions().locale })",
-    }), { language: "it-IT", languages: ["it-IT", "it", "en-US", "en"], intl: "it-IT" });
+    });
+    log(`languages ${JSON.stringify(languages)} intl=${intl}`);
+    assert.deepEqual(languages, { language: "it-IT", languages: ["it-IT", "it", "en-US", "en"] });
+    if (WINDOWS) assert.equal(intl, "it");
 
     // The page covers the whole window, also when that is larger than the desktop (CI: 1024x768).
     if (WINDOWS) {
