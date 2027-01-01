@@ -11,6 +11,9 @@ as a stdio MCP server; on Windows `play.exe --roves-game-dir=<dist> --roves-mcp`
 The `roves-diagnostics` skill has the full connection guide. Check `get_state` first:
 `input_ready` must be `true` before input is accepted.
 
+To test a translation, start the game with the environment variable `SDL_PREFERRED_LOCALES=ja_JP`
+(player v0.10.6+): `navigator.language(s)` then report that language instead of the system's.
+
 ## The loop: observe cheaply, act, verify
 
 1. **Observe with text first.** `page_snapshot` returns visible text and every visible
