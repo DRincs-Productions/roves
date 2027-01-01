@@ -4313,7 +4313,7 @@ impl State {
         let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         let commands = self
             .blit
-            .encode(&self.host, &target, black, &[], &self.blit.over);
+            .encode(&self.host, &target, black, &[], &self.blit.present);
         self.host.queue.submit([commands]);
         output.present();
     }
