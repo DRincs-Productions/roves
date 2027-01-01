@@ -3471,6 +3471,9 @@ impl Probe {
                     input.forwarded, input.rejected, input.discarded, self.console.seen
                 ));
             }
+            if self.options.game.is_some() && s.suspended_since.is_none() {
+                s.present_black();
+            }
             if let Err(error) = s.producer.close() {
                 self.log.line(format_args!("FAIL producer close: {error}"));
                 self.failures += 1;
@@ -4294,6 +4297,25 @@ impl State {
                 self.surface_config.height,
             )),
         }
+    }
+
+    /// The window's last frame: nothing is drawn while the run closes, and once CEF has removed
+    /// its browser window the startup screen's last frame would show again under it.
+    fn present_black(&self) {
+        // Again after a resize under the browser window: the first try only reconfigures.
+        let frame = || surface_frame(&self.surface, &self.surface_config, &self.host);
+        let Some(output) = frame().or_else(frame) else {
+            return;
+        };
+        let target = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let commands = self
+            .blit
+            .encode(&self.host, &target, black, &[], &self.blit.over);
+        self.host.queue.submit([commands]);
+        output.present();
     }
 
     /// Moves the browser's window over the player's client area, or next to it.

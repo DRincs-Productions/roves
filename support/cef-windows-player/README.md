@@ -1393,6 +1393,8 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   learns that the page has drawn from its own `requestAnimationFrame` (one `Runtime.evaluate` on the
   DevTools channel); then the window moves over the client area. A custom startup screen that
   comes back moves it out again.
+- Closing: the player presents one black frame before CEF removes the child window, which would
+  otherwise uncover the startup screen's last frame (`State::present_black`).
 - Minimized: Chromium's window is hidden, so the page gets `visibilitychange` and no frames.
 - Log: `page frame clock=chromium`, `page frame shown count=N path=window`,
   `browser window shown=true`. There is no frame to read back, so the frame statistics and
