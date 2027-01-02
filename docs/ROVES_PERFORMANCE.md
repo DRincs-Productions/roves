@@ -239,6 +239,36 @@ Grafo `out/roves_content` (`ninja -t inputs libcef`) e testi dentro `libcef.dll`
   per altri motivi (aggiornamento di CEF, ThinLTO, codec). Limite della prova: la ricerca dei testi
   indica la presenza di un'area, non i suoi byte; per quelli serve il file map del link.
 
+## CEF con ThinLTO (2 gennaio 2027)
+
+`roves-package-content-pgo-lto-windows-74` contro `roves-package-content-pgo-windows-71`: stesso
+codice, più ThinLTO (`use_thin_lto`, `thin_lto_enable_optimizations`, `thinlto_optimize_max` per
+`libcef`, come `chrome.dll`). Stesso player v0.10.7, stesso PC (GTX 1050, 60 Hz), vista diretta,
+giri alternati. Mediana (minimo-massimo).
+
+| | PGO | PGO e ThinLTO |
+|---|---|---|
+| Elementi della pagina e layout, lavoro fisso, 5 giri | 71,4 (70,7-71,7) ms | 52,5 (51,7-53,6) ms |
+| JSON | 17,4 (16,9-17,7) ms | 16,3 (16,1-16,6) ms |
+| 60.000 chiamate WebGL | 20,0 (19,8-20,7) ms | 20,2 (20,0-20,6) ms |
+| Media geometrica di tutte le fasi | 35,6 (35,1-36,4) ms | 33,5 (33,0-34,2) ms |
+| Gioco vero: CPU nei primi 14 s, 5 giri | 11,8 (11,3-12,5) s | 11,1 (10,8-11,8) s |
+| Gioco vero: visibile dall'avvio | 1229 (1032-1317) ms | 1136 (1103-1345) ms |
+| Gioco vero: RAM privata | 258 (254-258) MB | 258 (258-260) MB |
+| Scena leggera: CPU di un core, 4 giri | 46% (46-48) | 47% (42-49) |
+| Scena leggera: P95 / P99 | 17,1 / 17,2 ms | 17,1 / 17,2 ms |
+| `libcef.dll` / zip del CEF | 213,4 / 116 MB | 231,5 / 127 MB |
+
+- Il guadagno è nel codice C++ di Chromium: pagina circa -26%, CPU del gioco vero circa -6%
+  all'avvio e nel menu (in tutte le cinque coppie). JavaScript del JIT e WebGL non cambiano.
+- Nelle scene solo WebGL non cambia nulla: CPU, P95/P99 e RAM restano nella variabilità (la scena
+  `cpu` ha avuto un disturbo esterno negli ultimi giri di entrambi e non serve al confronto).
+- Costo: circa 11 MB in più da scaricare. La build sta nei runner gratuiti: link di 78 minuti
+  invece di circa 46, 5 GB di file di paging, cache ThinLTO di 1,7 GB.
+- Adottato nella CI del player Windows, secondo la condizione dell'utente (almeno 3% di CPU in
+  meno, ripetibile, RAM e avvio non peggiori). macOS e Linux restano senza ThinLTO.
+- Limiti: un solo PC; `requestAnimationFrame` e non PresentMon; gioco fermo al menu.
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,

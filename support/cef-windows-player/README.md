@@ -886,8 +886,8 @@ Windows a page cannot ask for the other (`kEGLDualGPURendering` is off, so WebGL
 page and exit in two alternated pairs of runs). `--force_low_power_gpu` on the player's
 command line wins over it. With Steam (`--in-process-gpu`) it needs the Roves CEF from Chromium
 tag roves.18 (`ROVES_CHANGES.md`, change 19), which the pinned
-`roves-package-content-pgo-windows-71` has (Chromium roves.21; a CEF without `//chrome/browser`,
-built with Chrome's PGO profiles). macOS arm64 has one GPU; Linux is unchanged.
+`roves-package-content-pgo-lto-windows-74` has (Chromium roves.21; a CEF without `//chrome/browser`,
+built with Chrome's PGO profiles and ThinLTO). macOS arm64 has one GPU; Linux is unchanged.
 **Not tested:** a computer with two GPUs.
 
 ### Video formats
