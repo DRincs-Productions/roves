@@ -269,6 +269,38 @@ giri alternati. Mediana (minimo-massimo).
   meno, ripetibile, RAM e avvio non peggiori). macOS e Linux restano senza ThinLTO.
 - Limiti: un solo PC; `requestAnimationFrame` e non PresentMon; gioco fermo al menu.
 
+## Durante la storia (2 gennaio 2027)
+
+Gioco completo (modello di visual novel), pilota automatico che avanza ogni 1,5 s, 1280x720, GTX 1050,
+60 Hz, giri alternati. Intervalli di `requestAnimationFrame`, non PresentMon.
+
+**Player v0.10.9 e Chrome, 3 giri da 45 s.** P95 17 ms e P99 17,1-17,2 ms in entrambi, CPU pari
+(67-70% e 66-68% di un core). RAM 398-530 MB contro 310-337 MB, causa non ancora cercata. Il player
+ha 7-13 frame oltre 25 ms (massimo 83-117 ms) quando si apre e si chiude la finestra sfocata del
+nome; Chrome con le cache piene 5-6 (massimo 50 ms).
+
+**Causa trovata, parziale.** Senza il livello Chrome il motore non aveva cartelle per le cache degli
+shader né cache del codice V8. Ora le ha (`roves_content_browser_client.cc`), e i file
+impacchettati hanno un ETag stabile tra gli avvii. Gioco impacchettato, avvii 4-7 (mediana):
+
+| | v0.10.9 | Cache su disco |
+|---|---|---|
+| Tempo oltre 16,7 ms nei frame lunghi, primi 12 s | 241 ms | 142 ms |
+| Frame oltre 25 ms | 5,5 | 4 |
+| Frame più lungo alla chiusura della finestra | 83-133 ms | fino a 50 ms |
+| Frame più lungo all'apertura | 83-133 ms | 100-117 ms (33 in un giro) |
+| CPU di un core / RAM privata | 67% / 515 MB | 67% / 513 MB |
+
+- La prova separata del solo motore (7 avvii a caldo per parte) dà circa 250 e 166 ms: stesso verso,
+  ma i singoli giri si sovrappongono. Nessun guadagno dimostrato sul tempo di avvio.
+- **Resta aperto** lo scatto di circa 100 ms all'apertura della finestra.
+- Nel gioco, non nel motore: un `setTimeout` di circa 45 ms di `narration-hooks` (macchina da
+  scrivere) causa frame da 33-50 ms anche in Chrome.
+
+**Video.** VP9 1080p a 30 fps caricato in WebGL con una riga di testo che cambia, 15 s: 450-451
+fotogrammi mostrati, nessuno perso, P99 17,1 ms, massimo 17,5 ms; CPU 79-82% di un core contro
+67-81% di Chrome (due giri validi di Chrome, il terzo scartato perché la finestra era nascosta).
+
 ## Protocollo
 
 - Tre coppie alternate di prove Roves e Chrome. Stesso dist, viewport, DPR,

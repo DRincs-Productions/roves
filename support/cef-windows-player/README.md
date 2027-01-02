@@ -898,9 +898,17 @@ Windows a page cannot ask for the other (`kEGLDualGPURendering` is off, so WebGL
 page and exit in two alternated pairs of runs). `--force_low_power_gpu` on the player's
 command line wins over it. With Steam (`--in-process-gpu`) it needs the Roves CEF from Chromium
 tag roves.18 (`ROVES_CHANGES.md`, change 19), which the pinned
-`roves-package-content-pgo-lto-windows-74` has (Chromium roves.21; a CEF without `//chrome/browser`,
+`roves-package-content-pgo-lto-windows-75` has (Chromium roves.21; a CEF without `//chrome/browser`,
 built with Chrome's PGO profiles and ThinLTO). macOS arm64 has one GPU; Linux is unchanged.
 **Not tested:** a computer with two GPUs.
+
+### Shader and JavaScript caches on disk
+
+A CEF without `//chrome/browser` had no directories for Chromium's shader caches and no V8 code
+cache, so both were rebuilt at every launch. Since `roves-package-content-pgo-lto-windows-75`
+(Linux `-76`, macOS `-77`) they are under CEF's root cache (`ShaderCache`, `GPUPersistentCache`)
+and in the game profile (`Code Cache`). The code cache needs a fixed origin and packed content
+("Loopback cache policy"). Measures: `docs/ROVES_PERFORMANCE.md`, "Durante la storia".
 
 ### Video formats
 
