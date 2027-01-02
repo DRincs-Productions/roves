@@ -393,13 +393,17 @@ wrapper that calls `ServeDir` through `tower::ServiceExt::oneshot`):
 - Every response (also 304/404/206) has `Cache-Control: no-cache`: Chromium stores it but
   always revalidates first (`HasCacheRestriction` -> zero freshness).
 - `Last-Modified` is removed and `If-Modified-Since`/`If-Unmodified-Since` are ignored. The
-  only validator is `ServeDir`'s strong ETag (size + nanosecond mtime) prefixed with a token
+  only validator of a **loose** file is `ServeDir`'s strong ETag (size + nanosecond mtime) prefixed with a token
   unique to the server instance (`"r<nanos>-<pid>:<servedir tag>"`). Inside one launch a
   revalidation yields `304`; a tag from another launch never matches (`If-None-Match` -> full
   `200`, `If-Match` -> `412`), so a package replaced between launches is never confirmed, even
   when a changed file kept its size and mtime (normalised archive timestamps). Within one
   launch the residual case is a file rewritten in place with identical size and nanosecond
   mtime.
+- **Packed** files (the default package) have a tag made from their content (CRC-32 and size,
+  `"rcrc:..."`), the same in every launch: an unchanged file is confirmed with a `304`, which
+  lets Chromium reuse the JavaScript it compiled in an earlier launch, and a changed one never
+  matches (since 2027-01-02).
 - `If-Range`: a strong tag of this instance is checked by `ServeDir` as `If-Match`; a match
   keeps the `206`, a `412` (or a date, weak or foreign validator) is answered with the full
   `200`.
@@ -412,9 +416,17 @@ wrapper that calls `ServeDir` through `tower::ServiceExt::oneshot`):
   file's full SHA-256, checked by the server before granting `immutable`) needs a hashing
   dependency and matches no mainstream bundler's output, and there is no measurement showing
   that loopback `304`s cost anything. Revisit only with such a measurement.
-- Cost: a new launch re-reads each requested file once into the HTTP cache (`200` instead of
-  `304`), which can also make V8 drop a code cache tied to the earlier response. Not measured;
-  no prefetch or other optimisation was added.
+- Cost, loose files only: a new launch re-reads each requested file once into the HTTP cache
+  (`200` instead of `304`), and V8 drops the code cache tied to the earlier response.
+
+**Service workers** (since 2027-01-02). The server answers `404` to the request of a worker's
+script (`Service-Worker: script`, a header only the browser can send), so `register()` is
+rejected, and `forget_service_workers` removes the registrations of earlier launches from the
+profile before CEF starts. Reproduced before the change with a packaged game and a Vite PWA
+worker: the first launch after an update still ran the previous version, served by the worker
+from its own copy; the new one ran from the second launch. The worker also kept a second copy
+of the game in the profile (9 MB for the sample) and can answer for paths that mods override.
+Cache Storage (`caches`) is the page's own data and is kept and usable.
 
 **Chromium reference** (pinned `f2700724f59fb554eb19a4f827b1d256e2a13286`; the submodule was
 empty, so files were read through GitHub raw): `net/http/http_response_headers.cc`
@@ -490,7 +502,7 @@ predictions first. Stored code is paged in at boot.
 with ServeDir's rules (MIME from the path with the same `mime_guess` table, one-range `206`,
 `416` for multiple or invalid ranges, `307` from `dir` to `dir/`, `index.html` for `/` and
 `dir/`, `404` for `..`, `.`, empty segments, backslashes and bad escapes). The strong ETag is
-the entry's CRC-32 and size behind the instance token. The server tests run on the
+the entry's CRC-32 and size behind a fixed token ("Loopback cache policy" above). The server tests run on the
 static-compatibility fixture loose, packed stored and packed at level 6.
 
 **Log.** `game content archives=<n> entries=<n> code_files=<n> code_bytes=<n>

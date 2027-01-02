@@ -22,8 +22,12 @@
 //! Packed game content (`content.rs`, a folder with `roves-content.json`): the same policy,
 //! with responses built here from the archive entries instead of ServeDir, mirroring its
 //! behavior (MIME from the path, one-range `206`/`416`, `307` from `dir` to `dir/`,
-//! `index.html` for `/` and `dir/`). The strong ETag is the entry's CRC-32 and size, with
-//! the same instance token.
+//! `index.html` for `/` and `dir/`). The strong ETag is the entry's CRC-32 and size: it comes
+//! from the content, so it holds across launches and a `304` lets Chromium reuse the
+//! JavaScript it compiled in an earlier one.
+//!
+//! Service workers are refused (README "Service workers"): the files are already local, and a
+//! precaching worker would run the previous version of an updated game.
 //!
 //! Mods and DLC (`mods.rs`): an active add-on's `overrides/<path>` is served for the game path
 //! `<path>`, and `/__mods/<id>/<path>` serves the add-on's own files; both go through the same
@@ -97,23 +101,28 @@ pub fn start_with_mods(
     let origin = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
     let packed = content::Content::open(root)?;
     let summary = packed.as_ref().map(|c| c.summary.clone());
+    let instance = instance_token();
     let files = GameFiles {
         source: match packed.clone() {
             Some(content) => Source::Packed(content),
             None => Source::Dir(ServeDir::new(root)),
         },
-        token: instance_token(),
-    };
+        token: instance.clone(),
+    }
+    .with_content_tags();
     let addons = mods.map(|mods| {
         let sources = mods
             .sources()
             .into_iter()
-            .map(|source| GameFiles {
-                source: match source {
-                    mods::Files::Dir(dir) => Source::Dir(ServeDir::new(dir)),
-                    mods::Files::Packed(content) => Source::Packed(content),
-                },
-                token: files.token.clone(),
+            .map(|source| {
+                GameFiles {
+                    source: match source {
+                        mods::Files::Dir(dir) => Source::Dir(ServeDir::new(dir)),
+                        mods::Files::Packed(content) => Source::Packed(content),
+                    },
+                    token: instance.clone(),
+                }
+                .with_content_tags()
             })
             .collect::<Vec<_>>();
         (mods, std::sync::Arc::new(sources))
@@ -122,6 +131,10 @@ pub fn start_with_mods(
         let files = files.clone();
         let addons = addons.clone();
         async move {
+            // Sent by the browser for a worker's script only, and out of a page's reach.
+            if req.headers().contains_key("service-worker") {
+                return Ok(status(StatusCode::NOT_FOUND));
+            }
             // Shared libraries: a generated module re-exporting the game's own chunk.
             if let Some(code) = addons.as_ref().and_then(|(mods, _)| {
                 let rest = req.uri().path().strip_prefix(mods::URL_PREFIX)?;
@@ -202,6 +215,22 @@ fn instance_token() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     format!("r{nanos:x}-{:x}", std::process::id())
+}
+
+/// Token of packed entries, the same in every launch: their tag names the bytes.
+const CONTENT_TOKEN: &str = "rcrc";
+
+/// Removes the service workers registered by earlier launches from the page's on-disk profile
+/// (`<CEF root cache>/game-profile`), before CEF starts. Cache Storage, next to them, belongs
+/// to the page and stays.
+pub fn forget_service_workers(profile: &Path) -> io::Result<()> {
+    for part in ["Database", "ScriptCache"] {
+        match std::fs::remove_dir_all(profile.join("Service Worker").join(part)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {},
+        }
+    }
+    Ok(())
 }
 
 /// Never matches a ServeDir tag: stands in for a validator issued by another instance.
@@ -373,6 +402,14 @@ fn packed_response(content: &content::Content, parts: &Parts) -> Response {
 }
 
 impl GameFiles {
+    /// Packed files have tags made from their content, which need no instance token.
+    fn with_content_tags(mut self) -> Self {
+        if matches!(self.source, Source::Packed(_)) {
+            self.token = CONTENT_TOKEN.to_owned();
+        }
+        self
+    }
+
     async fn serve(self, req: Request) -> Result<Response, Infallible> {
         let (mut parts, _body) = req.into_parts();
         let headers = &mut parts.headers;
@@ -573,6 +610,52 @@ mod tests {
     }
 
     #[test]
+    fn service_workers_are_refused_and_forgotten() {
+        let (roots, _dirs) = roots();
+        for root in &roots {
+            let server = start(root, 0).unwrap();
+            let worker = get(&server.origin, "/main.js", &[("Service-Worker", "script")]);
+            assert_eq!(worker.status, 404);
+            assert_eq!(get(&server.origin, "/main.js", &[]).status, 200);
+            server.stop().unwrap();
+        }
+        let profile = tempfile::tempdir().unwrap();
+        forget_service_workers(profile.path()).unwrap();
+        let store = profile.path().join("Service Worker");
+        for part in ["Database", "ScriptCache", "CacheStorage"] {
+            std::fs::create_dir_all(store.join(part)).unwrap();
+            std::fs::write(store.join(part).join("data"), "x").unwrap();
+        }
+        forget_service_workers(profile.path()).unwrap();
+        assert!(!store.join("Database").exists() && !store.join("ScriptCache").exists());
+        assert!(store.join("CacheStorage").join("data").is_file());
+    }
+
+    /// Packed content replaced between launches: the old tag no longer matches.
+    #[test]
+    fn packed_update_is_not_confirmed() {
+        let launch = |text: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            let files = vec![("index.html".to_owned(), text.to_vec())];
+            content::tests::pack(dir.path(), &files, &["index.html"], 0);
+            (start(dir.path(), 0).unwrap(), dir)
+        };
+        let (old, _old_dir) = launch(b"version 1");
+        let tag = get(&old.origin, "/", &[])
+            .header("etag")
+            .unwrap()
+            .to_owned();
+        old.stop().unwrap();
+        let (new, _new_dir) = launch(b"version 2");
+        let updated = get(&new.origin, "/", &[("If-None-Match", &tag)]);
+        assert_eq!(
+            (updated.status, updated.body.as_slice()),
+            (200, &b"version 2"[..])
+        );
+        new.stop().unwrap();
+    }
+
+    #[test]
     fn mime_types_and_cache_headers() {
         let (roots, _dirs) = roots();
         for root in &roots {
@@ -629,12 +712,17 @@ mod tests {
             assert_eq!(dated.status, 200);
             first.stop().unwrap();
 
-            // A later launch (same files, same size and mtime) must not confirm the old tag.
+            // A later launch: loose files (same size and mtime) must not confirm the old tag,
+            // packed ones do because the tag is their content's.
             let second = start(root, 0).unwrap();
             let again = get(&second.origin, "/main.js", &[("If-None-Match", &tag)]);
-            assert_eq!(again.status, 200);
-            assert_ne!(again.header("etag"), Some(tag.as_str()));
-            assert!(!again.body.is_empty());
+            if second.content.is_some() {
+                assert_eq!(again.status, 304);
+            } else {
+                assert_eq!(again.status, 200);
+                assert_ne!(again.header("etag"), Some(tag.as_str()));
+                assert!(!again.body.is_empty());
+            }
             second.stop().unwrap();
         }
     }

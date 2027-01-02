@@ -233,6 +233,11 @@ pub(crate) unsafe fn run(instance: *mut std::ffi::c_void, sandbox_info: *mut u8)
                         .stored_port
                         .map_or_else(|| "new".to_owned(), |port| port.to_string())
                 ));
+                if let Err(error) = crate::game::server::forget_service_workers(
+                    &crate::game::profile_dir(&options.cache_dir),
+                ) {
+                    log.line(format_args!("WARN player service workers kept: {error}"));
+                }
                 if let Some(game) = options.game.as_mut() {
                     game.port = profile.stored_port.unwrap_or(0);
                 }

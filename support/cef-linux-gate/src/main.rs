@@ -403,6 +403,11 @@ mod gate {
                                 .stored_port
                                 .map_or_else(|| "new".to_owned(), |port| port.to_string())
                         );
+                        if let Err(error) = crate::server::forget_service_workers(
+                            &crate::profile::cef_dir(&root).join(crate::profile::GAME_PROFILE_DIR),
+                        ) {
+                            println!("gate: WARN player service workers kept: {error}");
+                        }
                         Some(profile)
                     },
                     Err(crate::profile::ProfileError::Busy) => {

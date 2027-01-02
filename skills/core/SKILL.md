@@ -32,6 +32,10 @@ developer compiling anything:
 The CLI does exactly what the `DRincs-Productions/roves-action` GitHub Action and Roves
 Packmaster do, but from any machine and any CI.
 
+Desktop games have no service workers (player `v0.10.10`): `navigator.serviceWorker.register()`
+is rejected. Keep a PWA setup for the web build if you want it, but never make the startup wait
+for `navigator.serviceWorker.ready`. The Cache API (`caches`) works.
+
 ## Install
 
 ```bash
