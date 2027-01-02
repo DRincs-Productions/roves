@@ -1443,7 +1443,11 @@ almost nothing per frame (numbers: `docs/ROVES_PERFORMANCE.md`, "Finestra dirett
   seen off-screen on WARP). Repeated CI runs with Steam shut down before the player's device (the
   player's order), after it and never crashed 2 of 4, 4 of 4 and 2 of 2 times, the last two always
   at the same address inside the emulator's `steam_api64.dll`. The smoke therefore accepts that
-  exit code after `steam shutdown complete`, and still reports where it happened.
+  exit code after `steam shutdown complete`, and still reports where it happened. In the windowed
+  view the same overlay can also stop the exit on a message box of its own: 6 of 80 exits with the
+  overlay opened (4 of 40 with v0.10.9, 2 of 40 with v0.10.10) and 0 of 80 without it, always with
+  `steam_api64.dll` calling `MessageBoxW` from the GPU thread. The smoke accepts that box only once
+  the player is closing.
 
 The player always refuses Windows' throttling of its process, in every package and view
 (`SetProcessInformation`, `ProcessPowerThrottling`: execution speed and timer resolution; log

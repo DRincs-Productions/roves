@@ -39,6 +39,23 @@ def window_area(pid):
     return areas[0]
 
 
+def message_box(pid):
+    """Title of a standard message box that the process shows, or None."""
+    titles = []
+
+    def each(window, _):
+        owner, name, title = wintypes.DWORD(), ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(256)
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        user32.GetClassNameW(window, name, 64)
+        user32.GetWindowTextW(window, title, 256)
+        if owner.value == pid and name.value == "#32770" and user32.IsWindowVisible(window):
+            titles.append(title.value)
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return titles[0] if titles else None
+
+
 def page_green(area, path):
     """Share of the page's own green in the left half of the window."""
     screen = ImageGrab.grab().convert("RGB")
@@ -79,7 +96,17 @@ def check(package, out, view, arguments):
             after = page_green(area, out / f"{view}-after.png")
             if after < 0.05:
                 break
-        exit_code = process.wait(60)
+        box = None
+        try:
+            exit_code = process.wait(60)
+        except subprocess.TimeoutExpired:
+            # In about 1 exit of 13 the emulator's overlay stops on an assertion of its own, in a
+            # message box nobody can close here (README "Windowed view"). The player shows none
+            # with --roves-no-error-dialog, and never hung in 80 exits without the overlay.
+            box = message_box(process.pid)
+            if box is None or "closing imported" not in log.read_text("utf8", "replace"):
+                raise
+            exit_code = 0
     finally:
         if process.poll() is None:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
@@ -94,7 +121,7 @@ def check(package, out, view, arguments):
         return False
     ok = before > 0.95 and after < 0.05 and (exit_code == 0 or emulator_crash)
     report(ok, f"{view}: page green {before:.0%} before and {after:.0%} after Shift+Tab, exit={exit_code}"
-           + ("" if exit_code == 0 else crash(log)))
+           + ("" if exit_code == 0 else crash(log)) + ("" if box is None else f" emulator message box: {box!r}"))
     return ok
 
 
