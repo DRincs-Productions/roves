@@ -27,7 +27,7 @@ use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::UNIX_EPOCH,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use axum::{
@@ -53,6 +53,12 @@ pub const MAX_KEY_BYTES: usize = 200;
 const SAVE_SUFFIX: &str = ".save";
 /// Suffix of in-flight temporary files (never a save).
 const TEMP_SUFFIX: &str = ".tmp";
+/// Copies of the saves, next to the saves directory and not inside it: a sync of `saves/`
+/// (Steam Auto-Cloud) must not carry them to another computer.
+const BACKUP_DIR: &str = "saves-backup";
+/// First bytes of a copy; then the CRC-32 of the rest, the save's modification time
+/// (nanoseconds since 1970) and the save's bytes, numbers in little endian.
+const BACKUP_MAGIC: &[u8; 4] = b"RSB1";
 
 /// What a player hands to the host API.
 pub struct HostConfig {
@@ -581,9 +587,12 @@ pub fn save_file_name(key: &str) -> Option<String> {
     Some(format!("{key}{SAVE_SUFFIX}"))
 }
 
-/// `saves`: one file per key under the profile's `saves/` directory.
+/// `saves`: one file per key under the profile's `saves/` directory, plus a checked copy of
+/// each in [`BACKUP_DIR`] that replaces a damaged file on the next read.
 pub struct Saves {
     dir: Result<PathBuf, String>,
+    /// One command at a time: a read compares a save with its copy, a write replaces both.
+    lock: Mutex<()>,
 }
 
 impl Saves {
@@ -593,8 +602,8 @@ impl Saves {
             None => Err("no persistent profile".to_owned()),
             Some(dir) => match fs::create_dir_all(&dir) {
                 Ok(()) => {
-                    if let Ok(entries) = fs::read_dir(&dir) {
-                        for entry in entries.flatten() {
+                    for dir in [&dir, &Self::backup_dir(&dir)] {
+                        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
                             let name = entry.file_name();
                             let name = name.to_string_lossy();
                             if name.starts_with('.') && name.ends_with(TEMP_SUFFIX) {
@@ -607,7 +616,96 @@ impl Saves {
                 Err(error) => Err(format!("{}: {error}", dir.display())),
             },
         };
-        Self { dir }
+        Self {
+            dir,
+            lock: Mutex::default(),
+        }
+    }
+
+    fn backup_dir(dir: &Path) -> PathBuf {
+        dir.with_file_name(BACKUP_DIR)
+    }
+
+    /// Modification time of a save, in the unit kept in its copy.
+    fn modified_ns(path: &Path) -> Option<u64> {
+        let modified = fs::metadata(path).ok()?.modified().ok()?;
+        u64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
+    }
+
+    /// Copies the save just written or read. Best effort: without a copy the save is only
+    /// unprotected. Not flushed: a copy lost with the power fails its CRC and is ignored,
+    /// while the save itself was flushed.
+    fn back_up(dir: &Path, name: &str, data: &[u8]) {
+        let Some(modified) = Self::modified_ns(&dir.join(name)) else {
+            return;
+        };
+        let backups = Self::backup_dir(dir);
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(&modified.to_le_bytes());
+        crc.update(data);
+        let mut copy = Vec::with_capacity(16 + data.len());
+        copy.extend_from_slice(BACKUP_MAGIC);
+        copy.extend_from_slice(&crc.finalize().to_le_bytes());
+        copy.extend_from_slice(&modified.to_le_bytes());
+        copy.extend_from_slice(data);
+        let _ = fs::create_dir_all(&backups).and_then(|()| replace(&backups, name, &copy, false));
+    }
+
+    /// The copy of a save, when intact: the save's modification time and bytes.
+    fn backup(dir: &Path, name: &str) -> Option<(u64, Vec<u8>)> {
+        let mut copy = fs::read(Self::backup_dir(dir).join(name)).ok()?;
+        let header = copy.get(..16)?;
+        let crc = u32::from_le_bytes(header[4..8].try_into().ok()?);
+        let modified = u64::from_le_bytes(header[8..].try_into().ok()?);
+        if &header[..4] != BACKUP_MAGIC || crc32fast::hash(&copy[8..]) != crc {
+            return None;
+        }
+        copy.drain(..16);
+        Some((modified, copy))
+    }
+
+    /// Reads a save, and repairs it from its copy when it is damaged: unreadable or different
+    /// from the copy although nobody wrote it since (same modification time), or left empty or
+    /// full of zeros. A file somebody replaced (an edit, a cloud sync, another player version)
+    /// has another time and wins over the copy. A missing file is a deleted save.
+    fn read(dir: &Path, name: &str) -> Option<Vec<u8>> {
+        let path = dir.join(name);
+        let modified = Self::modified_ns(&path)?;
+        let save = fs::read(&path).ok();
+        let blank = save.as_ref().is_some_and(|s| s.iter().all(|b| *b == 0));
+        match Self::backup(dir, name) {
+            Some((_, copy)) if save.as_ref() == Some(&copy) => save,
+            Some((written, copy)) if written == modified || blank => {
+                // The old time too: `most_recent` must not promote a repaired save.
+                let repaired = write_atomic(dir, name, &copy).and_then(|()| {
+                    let time = UNIX_EPOCH + Duration::from_nanos(written);
+                    fs::File::options()
+                        .write(true)
+                        .open(&path)?
+                        .set_modified(time)
+                });
+                eprintln!("roves saves: {name} was damaged, copy used, repaired={repaired:?}");
+                Some(copy)
+            },
+            _ => {
+                if let Some(save) = save.as_ref().filter(|_| !blank) {
+                    Self::back_up(dir, name, save);
+                }
+                save
+            },
+        }
+    }
+
+    /// Deletes a save, then its copy.
+    fn remove(dir: &Path, name: &str) -> bool {
+        let gone = match fs::remove_file(dir.join(name)) {
+            Ok(()) => true,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        };
+        if gone {
+            let _ = fs::remove_file(Self::backup_dir(dir).join(name));
+        }
+        gone
     }
 
     pub fn status(&self) -> Result<PathBuf, String> {
@@ -637,13 +735,35 @@ impl Saves {
 /// target, an atomic replace on NTFS, APFS and ext4: a crash leaves the old save or the new
 /// one, never a truncated file.
 pub fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
+    replace(dir, name, data, true)
+}
+
+/// [`write_atomic`], with the flush to disk optional. On Windows another program (often an
+/// antivirus) may hold the new or the old file for a moment: retry as Chromium's
+/// `ImportantFileWriter` does (`base/files/important_file_writer.cc`, 5 times, 100 ms apart).
+fn replace(dir: &Path, name: &str, data: &[u8], flush: bool) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
         .prefix(".roves-save-")
         .suffix(TEMP_SUFFIX)
         .tempfile_in(dir)?;
     file.write_all(data)?;
-    file.as_file().sync_all()?;
-    file.persist(dir.join(name)).map(drop).map_err(|e| e.error)
+    if flush {
+        file.as_file().sync_all()?;
+    }
+    // Closed before the rename, as Chromium does.
+    let mut file = file.into_temp_path();
+    let mut retries = if cfg!(windows) { 5 } else { 0 };
+    loop {
+        match file.persist(dir.join(name)) {
+            Ok(()) => return Ok(()),
+            Err(error) if retries == 0 => return Err(error.error),
+            Err(error) => {
+                file = error.path;
+                retries -= 1;
+                std::thread::sleep(Duration::from_millis(100));
+            },
+        }
+    }
 }
 
 impl Module for Saves {
@@ -672,6 +792,7 @@ impl Module for Saves {
                 .and_then(save_file_name)
                 .ok_or(Reply::Error(StatusCode::BAD_REQUEST, "invalid key"))
         };
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let value = match cmd {
             "is_available" => Value::Bool(true),
             "list" => Value::Array(
@@ -681,12 +802,9 @@ impl Module for Saves {
                     .collect(),
             ),
             "read" => match key() {
-                Ok(name) => match fs::read(dir.join(name)) {
-                    Ok(bytes) => {
-                        Value::String(base64::engine::general_purpose::STANDARD.encode(bytes))
-                    },
-                    Err(_) => Value::Null,
-                },
+                Ok(name) => Saves::read(dir, &name).map_or(Value::Null, |bytes| {
+                    Value::String(base64::engine::general_purpose::STANDARD.encode(bytes))
+                }),
                 Err(reply) => return reply,
             },
             "most_recent" => Saves::keys(dir)
@@ -701,22 +819,25 @@ impl Module for Saves {
                     |(key, ms)| json!({ "key": key, "modifiedMs": ms }),
                 ),
             "write" => match key() {
-                Ok(name) => Value::Bool(write_atomic(dir, &name, call.body).is_ok()),
+                Ok(name) => {
+                    let written = write_atomic(dir, &name, call.body).is_ok();
+                    if written {
+                        Saves::back_up(dir, &name, call.body);
+                    }
+                    Value::Bool(written)
+                },
                 Err(reply) => return reply,
             },
             "delete" => match key() {
-                Ok(name) => Value::Bool(match fs::remove_file(dir.join(name)) {
-                    Ok(()) => true,
-                    Err(e) => e.kind() == io::ErrorKind::NotFound,
-                }),
+                Ok(name) => Value::Bool(Saves::remove(dir, &name)),
                 Err(reply) => return reply,
             },
             // "clear"
             _ => Value::Bool(
                 Saves::keys(dir)
                     .into_iter()
-                    .map(|(key, _)| fs::remove_file(dir.join(format!("{key}{SAVE_SUFFIX}"))))
-                    .fold(true, |ok, r| ok & r.is_ok()),
+                    .map(|(key, _)| Saves::remove(dir, &format!("{key}{SAVE_SUFFIX}")))
+                    .fold(true, |ok, gone| ok & gone),
             ),
         };
         Reply::Json(value)
@@ -1164,6 +1285,108 @@ mod tests {
             call(&saves, Method::GET, "nope", None, b""),
             Reply::Error(StatusCode::NOT_FOUND, "unknown command")
         );
+    }
+
+    #[test]
+    fn damaged_saves_come_back_from_the_copy() {
+        let tmp = TempDir::new("backup");
+        let dir = tmp.0.join("saves");
+        let saves = Saves::open(Some(dir.clone()));
+        let file = dir.join("slot.save");
+        let copy = tmp.0.join("saves-backup").join("slot.save");
+        let write = |data: &[u8]| {
+            let reply = call(&saves, Method::POST, "write", Some("slot"), data);
+            assert_eq!(reply, Reply::Json(json!(true)));
+        };
+        let read = || match call(&saves, Method::GET, "read", Some("slot"), b"") {
+            Reply::Json(Value::String(s)) => {
+                base64::engine::general_purpose::STANDARD.decode(s).unwrap()
+            },
+            Reply::Json(Value::Null) => b"<null>".to_vec(),
+            other => panic!("{other:?}"),
+        };
+        let time = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
+        let set_time = |t| {
+            let f = fs::File::options().write(true).open(&file).unwrap();
+            f.set_modified(t).unwrap();
+        };
+        let later = || UNIX_EPOCH + Duration::from_secs(4_000_000_000);
+
+        // Damaged with its time unchanged (disk error, lost pages): the last save comes back,
+        // on disk too, with its own time.
+        write(b"first");
+        write(b"progress");
+        let written = time(&file);
+        for damage in [&b"prog"[..], b"progr\0ss", b"", b"\0\0\0\0\0\0\0\0"] {
+            fs::write(&file, damage).unwrap();
+            set_time(written);
+            assert_eq!(read(), b"progress", "{damage:?}");
+            assert_eq!(fs::read(&file).unwrap(), b"progress");
+            assert_eq!(time(&file), written);
+        }
+        // Emptied or zeroed, whatever its time.
+        for damage in [&b""[..], b"\0\0\0\0"] {
+            fs::write(&file, damage).unwrap();
+            set_time(later());
+            assert_eq!(read(), b"progress", "{damage:?}");
+        }
+        // Replaced by somebody (an edit, a cloud sync): the new file wins and is copied.
+        fs::write(&file, b"from another computer").unwrap();
+        set_time(later());
+        assert_eq!(read(), b"from another computer");
+        fs::write(&file, b"from").unwrap();
+        set_time(later());
+        assert_eq!(read(), b"from another computer");
+        // A damaged or missing copy never replaces a good save, and is made again.
+        write(b"progress");
+        let mut bytes = fs::read(&copy).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        for bad in [&bytes[..], b"RSB1", b""] {
+            fs::write(&copy, bad).unwrap();
+            assert_eq!(read(), b"progress");
+            assert!(fs::read(&copy).unwrap().ends_with(b"progress"));
+        }
+        fs::remove_file(&copy).unwrap();
+        assert_eq!(read(), b"progress");
+        assert!(copy.exists());
+        // A save the game wrote empty stays empty.
+        write(b"");
+        assert_eq!(read(), b"");
+        // Deleted saves stay deleted, by the game or by hand.
+        write(b"progress");
+        fs::remove_file(&file).unwrap();
+        assert_eq!(read(), b"<null>");
+        write(b"progress");
+        let reply = call(&saves, Method::POST, "delete", Some("slot"), b"");
+        assert_eq!(reply, Reply::Json(json!(true)));
+        assert!(!file.exists() && !copy.exists());
+        write(b"progress");
+        let reply = call(&saves, Method::POST, "clear", None, b"");
+        assert_eq!(reply, Reply::Json(json!(true)));
+        assert!(!file.exists() && !copy.exists());
+        assert_eq!(read(), b"<null>");
+    }
+
+    /// Another program holding the save for a moment does not make the write fail.
+    #[cfg(windows)]
+    #[test]
+    fn write_waits_for_a_locked_save() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let tmp = TempDir::new("locked");
+        write_atomic(&tmp.0, "slot.save", b"old").unwrap();
+        // FILE_SHARE_READ only: no rename over it while open.
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(tmp.0.join("slot.save"))
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        write_atomic(&tmp.0, "slot.save", b"new").unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read(tmp.0.join("slot.save")).unwrap(), b"new");
     }
 
     #[test]

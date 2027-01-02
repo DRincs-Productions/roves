@@ -946,7 +946,15 @@ contain a `__roves` or `__mods` folder: those prefixes are never served from the
   file names (no other control character, none of `< > " | ? *`, no trailing dot or space, no
   Windows device name such as `CON` or `COM1`); invalid keys answer `400`. Writes go through
   `tempfile`'s `NamedTempFile` in the same directory, `sync_all`, then `persist` (rename over
-  the target); leftover temporary files are removed when the server starts. File I/O runs on
+  the target, tried again up to 5 times 100 ms apart on Windows, where an antivirus may hold
+  the file, as Chromium's `ImportantFileWriter` does); leftover temporary files are removed
+  when the server starts. Every save also has a copy in `<profile root>\saves-backup` (CRC-32,
+  the save's modification time, its bytes). `read` uses it, and repairs the file, when the save
+  is unreadable or differs from the copy with an unchanged modification time, or is empty or all
+  zeros. A file with another time was replaced by somebody and wins; a missing file is a deleted
+  save. The copy is outside `saves\` so a folder sync does not carry it to another computer.
+  Chromium has no copy for its own files (`JsonPrefStore` sets a damaged one aside as `.bad` and
+  starts empty); libraries: `tempfile` and `crc32fast`, already in the players. File I/O runs on
   tokio's blocking pool, so game files keep being served.
 - **Tests:** `support/cef-host-api-tests` runs `server.rs` and `host_api.rs` under plain
   `cargo test` (guard, keys, saves round trip, routes, a save surviving a server restart);

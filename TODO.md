@@ -102,8 +102,8 @@ Questa voce pianifica l'integrazione opzionale; non introduce SDK o funzionalit�
 
 ## Desktop: prestazioni, contenuti e salvataggi
 
-- [ ] **Salvataggi locali robusti:** le scritture sono già atomiche (host API, `tempfile` + rename); restano backup/recupero, schema/versioni e migrazioni.
-- [ ] **Steam Cloud nel player CEF:** c'era nella shell Servo, non nel player CEF. Valutare prima Steam Auto-Cloud (configurazione su Steamworks della cartella `saves` del profilo, nessun codice) e solo se serve la Remote Storage API; definire conflitti, quota e offline senza perdere il salvataggio locale.
+- [x] **Salvataggi locali robusti (2027-01-02):** copia controllata di ogni salvataggio in `saves-backup`, riparazione automatica alla lettura, nuovi tentativi se un antivirus blocca il file (README del player, "Host API"). Versioni e migrazioni del formato restano al gioco, che conosce il contenuto dei suoi salvataggi.
+- [ ] **Steam Cloud nel player CEF:** c'era nella shell Servo, non nel player CEF. Valutare prima Steam Auto-Cloud (configurazione su Steamworks della cartella `saves` del profilo, nessun codice) e solo se serve la Remote Storage API; definire conflitti, quota e offline senza perdere il salvataggio locale. **Attenzione (2027-01-02):** il nome della cartella del profilo contiene un hash del percorso di installazione, quindi cambia da un computer all'altro: Auto-Cloud da solo non troverebbe i salvataggi. Serve prima un percorso stabile per gioco (per esempio dall'App ID di Steam), con la migrazione dei profili esistenti.
 - [ ] **Steam avanzato, opzionale:** valutare classifiche e ulteriori servizi richiesti dai giochi. Obiettivi, statistiche, DLC e overlay sono già implementati: concentrare il backlog sulle capability mancanti e sui test con il client Steam reale.
 - [ ] **Aggiornamenti contenuti, opzionali:** progettare aggiornamento/versionamento dei contenuti senza ricreare sempre il bundle, con integrità, rollback e coerenza della cache. Decidere prima se serve un updater completo o basta il meccanismo di aggiornamento della piattaforma store.
 
